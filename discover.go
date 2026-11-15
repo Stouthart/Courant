@@ -1,0 +1,190 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/mmcdole/gofeed"
+)
+
+// choice is one of several feeds a page advertises.
+type choice struct{ URL, Title string }
+
+// found is what an address someone pasted turned out to be: a feed, or several to choose from.
+type found struct {
+	URL, Title, Site string
+	Choices          []choice
+}
+
+var (
+	linkTag  = regexp.MustCompile(`(?is)<link\b[^>]*>`)
+	linkAttr = regexp.MustCompile(`(?is)\b(rel|type|href|title)\s*=\s*["']([^"']*)["']`)
+	metaTag  = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
+	metaAttr = regexp.MustCompile(`(?is)\b(property|name|content)\s*=\s*["']([^"']*)["']`)
+)
+
+// One check of a feed reads at most maxPages article pages, in pageTime all told: Add feed and Check now wait for
+// their check, and the server ends an answer after a minute.
+const (
+	maxPages = 20
+	pageTime = 20 * time.Second
+)
+
+// pageImages gives each new, unread item without a picture the share image of its article page (og:image), as
+// Feedly does: some feeds offer none, or offer it where no standard looks. An item already stored isn't tried
+// again, so one whose page wasn't reached in time keeps no picture.
+func (f *fetcher) pageImages(feedID int64, items []newItem) {
+	ctx, cancel := context.WithTimeout(f.ctx, pageTime)
+	defer cancel()
+	n := 0
+	for i := range items {
+		it := &items[i]
+		if ctx.Err() != nil {
+			return
+		}
+		if it.Image != "" || it.Read || n == maxPages || f.st.hasItem(feedID, it.GUID) {
+			continue
+		}
+		n++
+		if body, base, err := f.page(ctx, it.Link); err == nil {
+			it.Image = ogImage(body, base)
+		}
+	}
+}
+
+// ogImage returns a page's share image, made absolute: <meta property="og:image" content="…">, else its
+// twitter:image, which some sites offer instead.
+func ogImage(body []byte, base *url.URL) string {
+	twitter := ""
+	for _, tag := range metaTag.FindAll(body, -1) {
+		a := map[string]string{}
+		for _, m := range metaAttr.FindAllSubmatch(tag, -1) {
+			a[strings.ToLower(string(m[1]))] = string(m[2])
+		}
+		switch strings.ToLower(cmp.Or(a["property"], a["name"])) {
+		case "og:image":
+			return resolve(base, html.UnescapeString(a["content"]))
+		case "twitter:image", "twitter:image:src":
+			twitter = cmp.Or(twitter, a["content"])
+		}
+	}
+	return resolve(base, html.UnescapeString(twitter))
+}
+
+// findFeed turns a pasted address into a feed: the address itself when it is one, else the feed its page
+// advertises. Comment feeds are dropped when there is anything else; several left come back as choices.
+func (f *fetcher) findFeed(ctx context.Context, raw string) (found, error) {
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return found{}, errors.New("That isn't a web address.")
+	}
+	body, final, err := f.page(ctx, u.String())
+	if err != nil {
+		return found{}, explain(err)
+	}
+	if p, err := gofeed.NewParser().Parse(bytes.NewReader(body)); err == nil {
+		return found{URL: final.String(), Title: cmp.Or(plain(p.Title), final.Host), Site: resolve(final, p.Link)}, nil
+	}
+	links := feedLinks(body, final)
+	switch len(links) {
+	case 0:
+		return found{}, errors.New("No feed found at that address.")
+	case 1:
+		body, feedURL, err := f.page(ctx, links[0].URL)
+		if err != nil {
+			return found{}, fmt.Errorf("The page names a feed, but it doesn't load: %v", err)
+		}
+		p, err := gofeed.NewParser().Parse(bytes.NewReader(body))
+		if err != nil {
+			return found{}, errors.New("The page names a feed, but it isn't one.")
+		}
+		return found{URL: feedURL.String(), Title: cmp.Or(plain(p.Title), links[0].Title, final.Host),
+			Site: cmp.Or(resolve(feedURL, p.Link), final.String())}, nil
+	}
+	return found{Choices: links}, nil
+}
+
+// explain turns a failed fetch into a sentence for the Add form.
+func explain(err error) error {
+	var dns *net.DNSError
+	var ne net.Error
+	var se *statusError
+	switch {
+	case errors.Is(err, errLocal):
+		return errors.New("That address is on your own network; Courant only reads feeds from the internet.")
+	case errors.As(err, &dns):
+		return errors.New("That address doesn't exist.")
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout():
+		return errors.New("That site didn't answer in time.")
+	case errors.As(err, &se) && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden):
+		return fmt.Errorf("That site refuses feed readers (%v).", se)
+	case errors.As(err, &se) && se.code == http.StatusNotFound:
+		return errors.New("Nothing at that address (HTTP 404).")
+	}
+	return fmt.Errorf("Couldn't load that address: %v", err)
+}
+
+// page fetches an address as the fetcher does and returns the body and the address it ended at.
+func (f *fetcher) page(ctx context.Context, addr string) ([]byte, *url.URL, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", accept+", text/html;q=0.8")
+	resp, err := (&http.Client{Transport: f.tr}).Do(req)
+	if err != nil {
+		return nil, nil, bare(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, &statusError{resp.StatusCode, resp.Status}
+	}
+	body, err := readBody(resp.Body)
+	return body, resp.Request.URL, err
+}
+
+// feedLinks reads <link rel="alternate" type="application/rss+xml" …> and its Atom and JSON kin from a page.
+func feedLinks(body []byte, base *url.URL) []choice {
+	var all []choice
+	seen := map[string]bool{}
+	for _, tag := range linkTag.FindAll(body, -1) {
+		a := map[string]string{}
+		for _, m := range linkAttr.FindAllSubmatch(tag, -1) {
+			a[strings.ToLower(string(m[1]))] = string(m[2])
+		}
+		t := strings.ToLower(a["type"])
+		if !strings.Contains(strings.ToLower(a["rel"]), "alternate") ||
+			!(strings.Contains(t, "rss") || strings.Contains(t, "atom") || strings.Contains(t, "feed+json")) {
+			continue
+		}
+		if u := resolve(base, html.UnescapeString(a["href"])); u != "" && !seen[u] {
+			seen[u] = true
+			all = append(all, choice{URL: u, Title: plain(a["title"])})
+		}
+	}
+	var posts []choice
+	for _, c := range all {
+		if !strings.Contains(strings.ToLower(c.URL+" "+c.Title), "comment") {
+			posts = append(posts, c)
+		}
+	}
+	if len(posts) > 0 {
+		return posts
+	}
+	return all
+}

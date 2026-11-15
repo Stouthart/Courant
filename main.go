@@ -1,0 +1,80 @@
+// Command courant is a small self-hosted feed reader: one binary that fetches
+// RSS, Atom and JSON feeds into SQLite and serves them as an installable web app.
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+// version is Courant's version, shown in Settings and sent in the User-Agent.
+const version = "1.0"
+
+func main() {
+	addr := flag.String("addr", ":8843", "listen `address`")
+	dbPath := flag.String("db", "courant.db", "SQLite database `file`")
+	cert := flag.String("cert", "", "TLS certificate `file` (PEM); plain HTTP without it")
+	key := flag.String("key", "", "TLS private key `file` (PEM)")
+	opml := flag.String("import", "", "import feeds from an OPML `file`, then exit")
+	delay := flag.Duration("delay", 30*time.Second, "wait before the first refresh, so the clock can sync after a boot")
+	backupDir := flag.String("backups", "", "`folder` for dated OPML backups of the feed list (default: backups next to the database)")
+	flag.Parse()
+
+	st, err := openStore(*dbPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer st.close()
+	bk := &backups{st: st, dir: cmp.Or(*backupDir, filepath.Join(filepath.Dir(*dbPath), "backups"))}
+	bk.save() // the feed list as it is at start, before anything changes it
+
+	if *opml != "" {
+		n, err := importOPML(st, *opml)
+		if err != nil {
+			log.Fatal(err)
+		}
+		bk.save()
+		log.Printf("imported %d new feeds from %s", n, *opml)
+		return
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	f := newFetcher(ctx, st)
+	go f.run(*delay)
+
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           newWeb(st, f, bk).routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      time.Minute, // Refresh waits up to refreshWait for a pass
+		IdleTimeout:       2 * time.Minute,
+	}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+
+	log.Printf("courant listening on %s", *addr)
+	if *cert != "" {
+		err = srv.ListenAndServeTLS(*cert, *key)
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	f.stop() // let a running pass finish writing before the database closes
+}

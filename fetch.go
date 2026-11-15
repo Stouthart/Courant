@@ -1,0 +1,404 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"io"
+	"log"
+	"math/rand/v2"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/mmcdole/gofeed"
+)
+
+const (
+	minInterval = 15 * time.Minute // a busy feed is checked at most this often
+	maxInterval = 6 * time.Hour    // a quiet feed at least this often
+	maxBackoff  = 24 * time.Hour   // a failing feed at least this often
+	keepFor     = 60 * 24 * time.Hour
+	firstRead   = 7 * 24 * time.Hour // on a new feed's first check, older items arrive read
+	workers     = 4
+	maxBody     = 16 << 20
+	userAgent   = "Mozilla/5.0 (compatible; Courant/" + version + ")"
+	accept      = "application/rss+xml, application/atom+xml, application/feed+json, " +
+		"application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
+)
+
+type fetcher struct {
+	ctx       context.Context
+	st        *store
+	tr        *http.Transport
+	mu        sync.Mutex // one pass at a time
+	feeds     sync.Map   // feed id → *sync.Mutex: one check of a feed at a time, so a single check can run beside a pass
+	lastPrune time.Time
+	done      chan struct{}
+}
+
+func newFetcher(ctx context.Context, st *store) *fetcher {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil // a proxy would be the only address publicOnly sees, not the feed's
+	tr.MaxIdleConnsPerHost = 2
+	tr.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: publicOnly}).DialContext
+	return &fetcher{ctx: ctx, st: st, tr: tr, done: make(chan struct{})}
+}
+
+// feedLock is the lock a check of one feed holds.
+func (f *fetcher) feedLock(id int64) *sync.Mutex {
+	m, _ := f.feeds.LoadOrStore(id, new(sync.Mutex))
+	return m.(*sync.Mutex)
+}
+
+// checkNow checks one feed at once (Add feed, Check now, a new address). It doesn't wait for a running pass, only
+// for that pass's check of this same feed; the result lands in the database as any check's does.
+func (f *fetcher) checkNow(id int64) error {
+	m := f.feedLock(id)
+	m.Lock()
+	defer m.Unlock()
+	fd, err := f.st.getFeed(id)
+	if err != nil {
+		return err
+	}
+	f.check(fd, true)
+	return nil
+}
+
+// errLocal refuses a connection to the router itself or the home network, so an address pasted in Add feed, or a
+// feed's redirect, can't make Courant reach the LAN's devices and admin pages.
+var errLocal = errors.New("a local network address")
+
+var sharedSpace = netip.MustParsePrefix("100.64.0.0/10") // carrier-grade NAT, as private as 10/8
+
+// publicOnly checks each address the fetcher dials, after DNS, so a name that resolves to the LAN is caught too.
+func publicOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
+		sharedSpace.Contains(ip) {
+		return errLocal
+	}
+	return nil
+}
+
+// statusError is an HTTP answer other than 200 or 304. Its text, such as "HTTP 404 Not Found", is what the feeds
+// page shows; its code is what explain looks at.
+type statusError struct {
+	code   int
+	status string
+}
+
+func (e *statusError) Error() string { return "HTTP " + e.status }
+
+var errTooBig = fmt.Errorf("larger than %d MB", maxBody>>20)
+
+// readBody reads at most maxBody bytes, and says so when there's more, rather than parsing a truncated feed and
+// calling it "not a feed".
+func readBody(r io.Reader) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxBody+1))
+	if err == nil && len(body) > maxBody {
+		err = errTooBig
+	}
+	return body, err
+}
+
+// bare drops the `Get "<url>":` a failed request starts with: the feeds page already shows the address.
+func bare(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// run checks the due feeds once a minute until the context ends.
+func (f *fetcher) run(delay time.Duration) {
+	defer close(f.done)
+	select {
+	case <-f.ctx.Done():
+		return
+	case <-time.After(delay):
+	}
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		f.pass(false)
+		select {
+		case <-f.ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// stop waits for run to end and for any pass a Refresh started.
+func (f *fetcher) stop() {
+	<-f.done
+	f.mu.Lock()
+}
+
+// refresh makes every feed due and waits up to wait for the pass that checks them.
+func (f *fetcher) refresh(wait time.Duration) error {
+	if err := f.st.refreshAll(); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		f.pass(true)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(wait):
+	}
+	return nil
+}
+
+// pass checks every due feed, with one queue per host so a site serving several feeds gets one request at a time.
+// manual marks a pass someone asked for with Refresh; see check.
+func (f *fetcher) pass(manual bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctx.Err() != nil {
+		return
+	}
+	now := time.Now()
+	due, err := f.st.dueFeeds(now.Unix())
+	if err != nil {
+		log.Print(err)
+		return
+	}
+
+	var queues [][]feed
+	index := map[string]int{}
+	for _, fd := range due {
+		h := hostOf(fd.URL)
+		i, ok := index[h]
+		if !ok {
+			i = len(queues)
+			index[h] = i
+			queues = append(queues, nil)
+		}
+		queues[i] = append(queues[i], fd)
+	}
+
+	ch := make(chan []feed)
+	var wg sync.WaitGroup
+	var added, failed atomic.Int64
+	for range min(workers, len(queues)) {
+		wg.Go(func() {
+			for q := range ch {
+				for _, fd := range q {
+					m := f.feedLock(fd.ID)
+					if !m.TryLock() {
+						continue // being checked on its own right now
+					}
+					fresh, err := f.st.getFeed(fd.ID)
+					if err != nil || fresh.NextCheck > now.Unix() {
+						m.Unlock()
+						continue // removed, or checked on its own since this pass began
+					}
+					n, err := f.check(fresh, manual)
+					m.Unlock()
+					added.Add(int64(n))
+					if err != nil && f.ctx.Err() == nil {
+						failed.Add(1)
+					}
+				}
+			}
+		})
+	}
+	for _, q := range queues {
+		ch <- q
+	}
+	close(ch)
+	wg.Wait()
+
+	if added.Load() > 0 || failed.Load() > 0 {
+		log.Printf("checked %d feeds: %d new items, %d failed", len(due), added.Load(), failed.Load())
+	}
+	if now.Sub(f.lastPrune) >= time.Hour {
+		if err := f.st.prune(now.Add(-keepFor).Unix()); err != nil {
+			log.Print(err)
+		}
+		f.lastPrune = now
+	}
+}
+
+// check updates one feed and schedules its next check: sooner when it had news, later when it didn't,
+// and backing off while it fails. The server's own hints are a floor. A manual check (Refresh, Check now) can
+// shorten the interval but never stretches it: finding nothing minutes after the last check says nothing about
+// how often the feed posts.
+func (f *fetcher) check(fd feed, manual bool) (int, error) {
+	if f.ctx.Err() != nil {
+		return 0, f.ctx.Err()
+	}
+	start := time.Now()
+	n, hint, err := f.update(&fd, start)
+	if f.ctx.Err() != nil {
+		return 0, f.ctx.Err() // shutting down: leave the schedule as it was
+	}
+	ival := time.Duration(fd.Interval) * time.Second
+	var wait time.Duration
+	if err != nil {
+		fd.Errors++
+		fd.LastError = err.Error()
+		wait = min(max(ival<<min(fd.Errors, 10), hint), maxBackoff)
+	} else {
+		if n > 0 {
+			ival = max(ival/2, minInterval)
+		} else if !manual {
+			ival = min(ival*3/2, maxInterval)
+		}
+		fd.Interval = int64(ival / time.Second)
+		fd.Errors, fd.LastError, fd.LastOK = 0, "", start.Unix()
+		wait = min(max(ival, hint), maxInterval)
+	}
+	wait += time.Duration((rand.Float64()*0.2 - 0.1) * float64(wait)) // ±10 %, so feeds don't move in lockstep
+	if err := f.st.saveFeed(fd, start.Add(wait).Unix()); err != nil {
+		log.Print(err)
+	}
+	return n, err
+}
+
+// update fetches one feed and stores its new items. It returns how many were new and the server's
+// hint for the earliest next check.
+func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, error) {
+	req, err := http.NewRequestWithContext(f.ctx, http.MethodGet, fd.URL, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", accept)
+	if fd.ETag != "" {
+		req.Header.Set("If-None-Match", fd.ETag)
+	}
+	if fd.Modified != "" {
+		req.Header.Set("If-Modified-Since", fd.Modified)
+	}
+
+	permanent := true // while every redirect is a 301 or 308, the feed has moved for good
+	client := http.Client{
+		Transport: f.tr,
+		Timeout:   30 * time.Second,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			if c := r.Response.StatusCode; c != http.StatusMovedPermanently && c != http.StatusPermanentRedirect {
+				permanent = false
+			}
+			return nil
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, 0, bare(err)
+	}
+	defer resp.Body.Close()
+
+	hint := serverHint(resp.Header, now)
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotModified:
+		if permanent {
+			fd.URL = resp.Request.URL.String()
+		}
+		return 0, hint, nil
+	default:
+		return 0, hint, &statusError{resp.StatusCode, resp.Status}
+	}
+
+	body, err := readBody(resp.Body)
+	if err != nil {
+		return 0, hint, err
+	}
+	h := fnv.New64a()
+	h.Write(body)
+	sum := int64(h.Sum64())
+	n := 0
+	if sum != fd.Hash { // a server without ETag or Last-Modified still sends the same bytes
+		parsed, err := gofeed.NewParser().Parse(bytes.NewReader(body))
+		if err != nil {
+			mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+			return 0, hint, fmt.Errorf("not a feed (%s)", cmp.Or(mt, "no content type"))
+		}
+		items := convert(parsed, resp.Request.URL, fd.LastOK == 0, now)
+		f.pageImages(fd.ID, items)
+		n, err = f.st.addItems(fd.ID, items)
+		if err != nil {
+			return 0, hint, err
+		}
+		fd.Hash = sum
+		hint = max(hint, ttlHint(body))
+	}
+	// Only a body that parsed updates these, so a broken feed isn't later mistaken for an unchanged one.
+	if permanent {
+		fd.URL = resp.Request.URL.String()
+	}
+	fd.ETag, fd.Modified = resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
+	return n, hint, nil
+}
+
+// serverHint reads how long the server asks to be left alone: Retry-After or Cache-Control max-age.
+func serverHint(h http.Header, now time.Time) time.Duration {
+	var d time.Duration
+	if v := h.Get("Retry-After"); v != "" {
+		if s, err := strconv.Atoi(v); err == nil {
+			d = time.Duration(s) * time.Second
+		} else if t, err := http.ParseTime(v); err == nil {
+			d = t.Sub(now)
+		}
+	}
+	for part := range strings.SplitSeq(h.Get("Cache-Control"), ",") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(part), "max-age="); ok {
+			if s, err := strconv.Atoi(v); err == nil {
+				d = max(d, time.Duration(s)*time.Second)
+			}
+		}
+	}
+	return d
+}
+
+// ttlHint reads an RSS <ttl>, the feed's own minimum time between checks, in minutes.
+func ttlHint(body []byte) time.Duration {
+	_, rest, ok := bytes.Cut(body, []byte("<ttl>"))
+	if !ok {
+		return 0
+	}
+	v, _, ok := bytes.Cut(rest, []byte("<"))
+	if !ok {
+		return 0
+	}
+	m, err := strconv.Atoi(string(bytes.TrimSpace(v)))
+	if err != nil || m <= 0 {
+		return 0
+	}
+	return time.Duration(m) * time.Minute
+}
+
+func hostOf(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Hostname()
+	}
+	return raw
+}

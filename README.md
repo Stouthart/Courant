@@ -1,0 +1,134 @@
+<!-- 1.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+
+# Courant, a small self-hosted feed reader
+
+A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and your browser loads the article images from the sites themselves.
+
+<p align="center"><img src="docs/screenshot-astra.png" width="360" alt="Courant on a RedMagic Astra in dark mode: All, 2,769 unread, the folder chips from Apple to Marketing, and article cards with their pictures from AD and nu.nl, the one at the bottom left already read and in black and white"></p>
+
+This is **version 1.0**.
+
+## What it does
+
+- **Cards** with image, title, source, age and the first lines of the summary: one column on a phone, up to four on a wide screen. A card without an image keeps its text level with its neighbours. An article you opened stays, with a grey title and its image in faded black and white; the counts are of the unread ones.
+- **Folders** as chips along the top, A to Z, each with its unread count, and an address of its own, such as `/tech`. The green **Courant** in the heading leads back to all of them.
+- **One feed** at a time: tap the source name on a card, or a feed's name on the Feeds page, for its articles alone, at an address such as `/music/synthtopia`.
+- **Mark all read** marks every unread article in the folder or feed you're in, up to the newest one the page knew of, so articles that arrived after it stay unread. It's off until you turn it on in **Settings**, per device, so it can't be tapped by accident. **‹** and **›** (Newer and Older) page through the rest, with where you are, such as `61–120 of 1,784`.
+- **Refresh** checks every working feed at once and shows the result.
+- **Feeds** manages the subscriptions: add a feed by its address or just its site's, rename it, move it to another folder, change its address, check it now, remove it; rename folders (one goes by itself when its last feed leaves it), or leave a busy one out of **All** to read it on its own (its chip still has every article); export and import OPML.
+- **Settings** has **Appearance** (System, Light or Dark) and **Mark all read** (Off or On), each kept per device.
+- **Backups**: after every change to your feeds, a dated OPML copy next to the database.
+
+## Requirements
+
+- **Go 1.27** or newer, to build it. It has two dependencies, [gofeed] and the pure-Go [SQLite driver], so it cross-compiles without a C compiler.
+- A machine to run it on: anything Go builds for. Developed on a Mac and built for a **GL.iNet Flint 2** router (OpenWrt, arm64).
+- **HTTPS with a certificate your devices trust**, to install it as an app (see [Certificate](#certificate)). Without one it serves plain HTTP, which works in a browser tab.
+- To redraw the icons: macOS, for `Icon/render.swift`.
+
+## Building
+
+```bash
+git clone https://github.com/Stouthart/Courant.git
+cd Courant
+go test ./...                                  # the unit tests
+go build -o build.nosync/courant .             # for this machine
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -tags timetzdata -ldflags='-s -w' -o build.nosync/courant-linux-arm64 .
+```
+
+The second build is a static binary of about 15 MB for an arm64 Linux box such as the Flint 2. The web pages, styles and icons are built into the binary, and so is the time zone database (`-tags timetzdata`), because OpenWrt has none.
+
+`swift Icon/render.swift` draws the icons in `web/static` from `Icon/icon.svg` and `Icon/favicon.svg`.
+
+## Running
+
+```bash
+./courant -db courant.db -import feeds.opml       # once: your subscriptions, such as a Feedly export
+./courant -db courant.db -cert flint-2.crt -key flint-2.key
+```
+
+| Option     | Default                         | What                                                                             |
+| ---------- | ------------------------------- | -------------------------------------------------------------------------------- |
+| `-addr`    | `:8843`                         | Address and port to listen on                                                    |
+| `-db`      | `courant.db`                    | The SQLite database; created if it isn't there                                   |
+| `-cert`    |                                 | TLS certificate (PEM); without it, plain HTTP                                    |
+| `-key`     |                                 | TLS private key (PEM)                                                            |
+| `-import`  |                                 | Add the feeds in an OPML file, then exit; feeds already there are left as they are |
+| `-delay`   | `30s`                           | Wait before the first check, so the clock can sync after a boot                   |
+| `-backups` | `backups` next to the database  | Folder for the OPML backups                                                      |
+
+It stops cleanly on Ctrl+C or `SIGTERM`; a feed check that's under way is dropped, and that feed is checked again after the next start.
+
+Times show as how long ago (`5m`, `3h`, `2d`); only something older than a week shows a date, and the backups and the export carry one in their names. Those dates use the machine's time zone, or `TZ` when it's set, such as `TZ=Europe/Amsterdam`. On OpenWrt, set `TZ` in the startup script, from the router's own time zone: `uci get system.@system[0].zonename`, with any spaces as `_`.
+
+## Certificate
+
+Installing a web app needs HTTPS, and a home network has no public certificate. Courant uses a small certificate authority of your own:
+
+- **Name-constrained** to `.lan` names and your network's addresses, so a device that trusts it trusts nothing else signed by it.
+- **Server certificates valid 825 days**: Apple's maximum. Safari, iPhone and iPad refuse a longer one, even from your own authority.
+
+Create the authority once, and a server certificate per host:
+
+```bash
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ca.key
+openssl req -x509 -new -key ca.key -days 3660 -sha256 -out ca.crt -subj "/CN=Courant local CA" \
+  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+  -addext "nameConstraints=critical,permitted;DNS:lan,permitted;IP:192.168.8.0/255.255.255.0"
+
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out flint-2.key
+openssl req -new -key flint-2.key -subj "/CN=flint-2.lan" -out flint-2.csr
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:flint-2.lan,IP:192.168.8.2\n' >leaf.cnf
+openssl x509 -req -in flint-2.csr -CA ca.crt -CAkey ca.key -days 825 -sha256 -extfile leaf.cnf -out flint-2.crt
+```
+
+Replace the network and the host's name and address with yours. Keep `ca.key` and the server keys **outside the repository**: `.gitignore` refuses `*.key` and `*.pem` as a second line of defence. Renewing is the last three lines again, before the 825 days run out; the devices keep trusting the same authority.
+
+## Installing it on your devices
+
+First let the device trust `ca.crt`, then open Courant's address and install it:
+
+| Device              | Trust the certificate                                                                                          | Install the app                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Android             | Settings › Security › Encryption & credentials › Install a certificate › **CA certificate**                    | Edge: ⋯ › Add to phone › **Install** |
+| iPhone, iPad        | Open `ca.crt` in Safari › Settings › General › VPN & Device Management › Install; then About › Certificate Trust Settings › turn it on | Share › **Add to Home Screen**      |
+| Mac                 | `security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db ca.crt`                | Safari: File › **Add to Dock**       |
+
+On Android 17, a browser needs permission to reach the home network: allow **Nearby devices** (or **Local network**) in Settings › Apps › the browser › Permissions. Without it the browser can't open Courant at all.
+
+## How it fetches
+
+- Every minute it checks the feeds that are due: four at a time, and one at a time per site.
+- Each feed has its own interval, from **15 minutes to 6 hours**: halved when a check finds news, half as long again when it doesn't. A check you ask for, with **Refresh** or **Check now**, can shorten it but never stretches it.
+- It asks only for what changed (`If-None-Match`, `If-Modified-Since`), skips a body that's the same as last time, and respects `Retry-After`, `Cache-Control: max-age` and an RSS `<ttl>`.
+- A failing feed is retried later each time, up to once a day, and shows its error on the **Feeds** page, where its folder counts the failing feeds in red and opens by itself. **Refresh** leaves failing feeds alone, so it doesn't wait for their timeouts.
+- A feed that moved for good (`301`, `308`) gets its new address saved.
+- On a feed's first check, articles older than 7 days arrive read. Articles older than 60 days are deleted.
+- Images: the article's own picture before the feed's thumbnail, which is used only when nothing else is offered; of the sizes on offer (`srcset`, Media RSS widths), the one closest to 768 px from above; a Blogger image at 800 px. An article seen again gets the better image too. A new article whose feed offers no image gets the share image of its page (`og:image`, else `twitter:image`), as Feedly does: that page is read once, when the article arrives.
+- It never fetches from your own network: an address that leads to the router, your devices or `localhost` is refused, also after a redirect.
+
+## Backups
+
+At every start and after every change to your feeds or folders, Courant writes the feed list as OPML to its backups folder, as `courant-YYYYMMDD-HHMMSS.mmm.opml`, unless nothing changed since the last one. It keeps the newest 30. They hold your feeds and folders, not what you've read or which folders are left out of All: OPML has no place for either. **Export** on the Feeds page downloads the same file; **Import** adds the feeds from one.
+
+## Notes
+
+- **No login.** Courant is meant for your home network and VPN: anyone who can reach it can read and manage your feeds. Its forms only accept posts from its own pages, and its pages run no scripts at all (`script-src 'none'`).
+- Pages are compressed (gzip) and never cached, so going back shows a page as it is now, with the articles you opened marked read. The stylesheet is cached for good: its address changes with every build.
+- Articles open in your browser at the site itself. Courant sends sites no referrer.
+- Build output and the database go to `build.nosync` and `data.nosync` folders, which iCloud Drive doesn't sync.
+
+## Credits
+
+The icons are Google's Material Icons `arrow_back`, `chevron_left`, `chevron_right`, `done_all`, `edit`, `expand_more`, `refresh`, `rss_feed` and `settings`, under the Apache License 2.0. Feeds are parsed by [gofeed] (MIT License); the database is [SQLite] through the pure-Go [SQLite driver] (BSD 3-Clause License).
+
+## License
+
+Copyright (C) 2026 Stouthart. All rights reserved.
+
+_The source code in this repository is free for personal use. However, it is NOT published under a software license. This implies - as stated in the [GitHub Docs] - that standard copyright law applies, meaning the owner retains all rights to the source code and no one may reproduce, distribute, or create derivative works from this work._
+
+[gofeed]: https://github.com/mmcdole/gofeed
+[SQLite]: https://sqlite.org
+[SQLite driver]: https://gitlab.com/cznic/sqlite
+[GitHub Docs]: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository

@@ -1,0 +1,8 @@
+/build.nosync/
+/data.nosync/
+*.db
+*.db-shm
+*.db-wal
+# Private keys live in ../keys/Courant, outside the repo; these lines only catch one copied in by mistake.
+*.key
+*.pem

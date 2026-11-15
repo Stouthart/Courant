@@ -1,0 +1,29 @@
+{{define "index"}}{{template "top" .}}
+<header class="bar"><div class="in">
+<h1>{{template "trail" .}}<span class="title">{{.Title}}</span>{{with .Unread}}<span class="count">{{num .}}</span>{{end}}</h1>
+<div class="actions">
+<form method="post" action="/refresh"><input type="hidden" name="back" value="{{.Path}}"><button class="icon" title="Refresh" aria-label="Refresh">{{template "i-refresh"}}</button></form>
+{{if .MarkAll}}<form method="post" action="/read-all"><input type="hidden" name="back" value="{{.Path}}"><input type="hidden" name="folder" value="{{.Folder}}"><input type="hidden" name="feed" value="{{.Feed}}"><input type="hidden" name="max" value="{{.MaxID}}"><button class="icon primary" title="Mark all read" aria-label="Mark all read">{{template "i-done-all"}}</button></form>{{end}}
+<a class="icon wide" href="/feeds" title="Feeds" aria-label="Feeds">{{template "i-feeds"}}</a>
+<a class="icon" href="/settings" title="Settings" aria-label="Settings">{{template "i-settings"}}</a>
+</div>
+<nav class="chips">
+<a class="chip{{if eq .Folder 0}} on{{end}}"{{if eq .Folder 0}} aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/">All{{with .Total}}<span>{{num .}}</span>{{end}}</a>
+{{range .Folders}}<a class="chip{{if eq .ID $.Folder}} on{{end}}"{{if eq .ID $.Folder}} aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}">{{.Name}}{{with .Unread}}<span>{{num .}}</span>{{end}}</a>
+{{end}}</nav>
+</div></header>
+<main class="grid">
+{{range .Cards}}<article class="card{{if .Read}} read{{end}}">
+{{if .Image}}<img src="{{.Image}}" alt="" loading="lazy" decoding="async">{{end}}
+<div class="text"><h2><a class="open" href="/read/{{.ID}}">{{.Title}}</a></h2><p class="meta"><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
+</article>
+{{else}}<p class="empty">No articles.</p>
+{{end}}</main>
+{{if or .Newer .Older}}<nav class="pager" aria-label="Pages">
+{{with .Newer}}<a class="icon" href="{{.}}" title="Newer" aria-label="Newer">{{template "i-prev"}}</a>{{else}}<span class="icon off"></span>{{end}}
+<span class="meta">{{num .From}}–{{num .To}} of {{num .Count}}</span>
+{{with .Older}}<a class="icon" href="{{.}}" title="Older" aria-label="Older">{{template "i-next"}}</a>{{else}}<span class="icon off"></span>{{end}}
+</nav>{{end}}
+</body>
+</html>
+{{end}}

@@ -1,0 +1,45 @@
+{{define "feeds"}}{{template "top" .}}
+<header class="bar"><div class="in">
+<div class="lead"><a class="icon" href="/" title="Articles" aria-label="Back to articles">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Feeds</span><span class="count">{{num (len .Feeds)}}</span></h1></div>
+</div></header>
+<main class="list">
+{{template "notes" .}}
+<section class="section" id="add">
+<h2>Add a feed</h2>
+{{if .Choices}}<p class="meta">That page has more than one feed. Pick one:</p>
+<div class="inline choices">
+{{range .Choices}}<form method="post" action="/feeds/add"><input type="hidden" name="url" value="{{.URL}}"><input type="hidden" name="folder" value="{{$.Form.Folder}}"><input type="hidden" name="newfolder" value="{{$.Form.NewFolder}}"><button class="pill" title="{{.URL}}">{{or .Title .URL}}</button></form>
+{{end}}</div>
+{{end}}<form class="stack" method="post" action="/feeds/add">
+<input type="text" name="url" value="{{.Form.URL}}" placeholder="Feed or site address" aria-label="Feed or site address" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+<div class="pair">{{template "folder-select" .}}<input type="text" name="newfolder" value="{{.Form.NewFolder}}" placeholder="or a new folder" aria-label="New folder"></div>
+<button class="pill primary">Add</button>
+</form>
+</section>
+{{range .Groups}}<details class="group" id="{{.Key}}" name="folders"{{if eq .Key $.Open}} open{{end}}>
+<summary><span class="gname">{{.Name}}</span>{{if .Failing}}<span class="err">{{.Failing}} failing</span>{{end}}<span class="meta">{{.Count}} {{if eq .Count 1}}feed{{else}}feeds{{end}}{{if .Unread}} · {{num .Unread}} unread{{end}}{{if not .InAll}} · <span class="err">not in All</span>{{end}}</span>{{template "i-expand"}}</summary>
+{{range .Feeds}}<div class="row" id="feed-{{.ID}}">
+<div class="info">
+<div class="name"><a href="{{.Path}}">{{.Title}}</a>{{if .Unread}}<span class="meta">{{num .Unread}} unread</span>{{end}}</div>
+{{if .Errors}}<p class="err">{{.LastError}} · failed {{.Errors}}× · last OK {{if .LastOK}}{{ago .LastOK}}{{else}}never{{end}}</p>
+{{else}}<p class="meta">every {{every .Interval}} · next {{when .Next}} · last OK {{if .LastOK}}{{ago .LastOK}}{{else}}never{{end}}</p>
+{{end}}</div>
+<a class="icon" href="/feeds/{{.ID}}" title="Edit" aria-label="Edit {{.Title}}">{{template "i-edit"}}</a>
+</div>
+{{end}}{{if .ID}}<div class="folder">
+<form class="inline grow" method="post" action="/folders/{{.ID}}/rename"><input type="text" name="name" value="{{.Name}}" aria-label="Folder name" required><button class="pill">Rename</button></form>
+<form method="post" action="/folders/{{.ID}}/all"><input type="hidden" name="in" value="{{if .InAll}}0{{else}}1{{end}}"><button class="pill">{{if .InAll}}Hide from All{{else}}Show in All{{end}}</button></form>
+</div>
+{{end}}</details>
+{{end}}<section class="section" id="opml">
+<h2>OPML</h2>
+<p class="meta">Your feeds and folders as one file, to keep or to move to another reader. Courant also keeps dated copies next to its database after every change.</p>
+<div class="inline">
+<a class="pill" href="/feeds.opml">Export</a>
+<form class="inline push" method="post" action="/feeds/import" enctype="multipart/form-data"><input type="file" name="opml" accept=".opml,.xml,text/x-opml,text/xml,application/xml" aria-label="OPML file" required><button class="pill">Import</button></form>
+</div>
+</section>
+</main>
+</body>
+</html>
+{{end}}

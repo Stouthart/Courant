@@ -1,0 +1,462 @@
+/* LDAC Lock's Studio palette (VS Code's Light and Dark 2026): white or near-black greys, neutral text, one blue
+   accent, and LDAC Lock's green for the app's name. Fills take --accent, text and icons --accent-text; a chosen
+   segment or chip a wash of it with an accent edge. Each colour is light-dark(light, dark): color-scheme picks the
+   side, from the device, or from Appearance in Settings, which the server writes as data-theme on <html>. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#FFFFFF, #121314);
+  --card: light-dark(#FAFAFD, #191A1B);
+  --panel: light-dark(#F0F0F3, #202122);
+  --divider: light-dark(#E2E2E5, #2A2B2C);
+  --text: light-dark(#202020, #BFBFBF);
+  --text2: light-dark(#606060, #8C8C8C);
+  --accent: light-dark(#0069CC, #297AA0);
+  --accent-text: light-dark(#0069CC, #48A0C7);
+  --on-accent: #FFFFFF;
+  --chosen: light-dark(#E6EEF9, #1D2F38);
+  --glass: light-dark(#FFFFFFB8, #121314B8); /* --bg at 72%, for the frosted header */
+  --green: light-dark(#2E7D32, #73C991); /* LDAC Lock's success green; on the name, a wink at the green reader */
+  --warning: light-dark(#AD0707, #F48771);
+  --gap: 16px;
+  --wide: 1600px;  /* the article pages and the header */
+  --narrow: 900px; /* the feeds and settings pages */
+  --l: max(16px, env(safe-area-inset-left));
+  --r: max(16px, env(safe-area-inset-right));
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  padding-bottom: max(var(--gap), env(safe-area-inset-bottom)); /* as the sides, and clear of a home bar */
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a { color: inherit; text-decoration: none; }
+
+button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+
+form { margin: 0; }
+
+:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+/* The header stays on screen: title, icons, and the folder chips below them. */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-bottom: 1px solid var(--divider);
+  padding: max(10px, env(safe-area-inset-top)) var(--r) 10px var(--l);
+}
+
+/* Frosted glass where the browser can blur what's behind it: the articles scroll on underneath, blurred, and the
+   header stays readable. Elsewhere, and for reduced transparency (at the end), it stays solid. */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .bar {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(1.8);
+    backdrop-filter: blur(20px) saturate(1.8);
+  }
+}
+
+.bar .in {
+  max-width: var(--wide);
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.lead { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+
+/* The heading takes the room the icons leave. Of it, the page's own name gives way and ends in …, rather than
+   pushing the icons onto a second line; the breadcrumb before it and the count after it always show. */
+h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  font-size: 22px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+h1 .trail { flex: none; margin-right: .25em; }
+
+h1 .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; margin-left: 4px; }
+
+h1 .brand { color: var(--green); } /* a link to the articles, as the app's name is */
+
+.actions { display: flex; gap: 8px; }
+
+/* Round icon buttons; Mark all read, the main action, is filled with the accent. */
+.icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.icon.primary { background: var(--accent); color: var(--on-accent); }
+
+.icon, .pill, .chip, .seg, .card, .brand { transition: color .15s, border-color .15s, filter .15s; }
+
+/* Hover only where there is a pointer: on a touch screen a tap would leave it stuck on. Text and icons turn to
+   the accent; Mark all read, already accent, and the green Courant brighten; a card gets an accent edge. */
+@media (hover: hover) {
+  .icon:hover, .pill:hover, .chip:hover, .seg:hover { color: var(--accent-text); } /* a chip's count stays grey */
+  input[type="file"]::file-selector-button:hover { color: var(--accent-text); }
+  .icon.primary:hover, .pill.primary:hover { color: var(--on-accent); filter: brightness(1.15); }
+  .pill.danger:hover { color: var(--warning); filter: brightness(1.15); }
+  h1 .brand:hover { filter: brightness(1.15); }
+  .link:hover, .row .name a:hover, .card .src:hover, .group > summary:hover .gname, .group > summary:hover .chev {
+    color: var(--accent-text);
+  }
+  .card:hover { border-color: var(--accent); }
+}
+
+.i { width: 22px; height: 22px; fill: currentColor; }
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 20px;
+  background: var(--panel);
+  font-weight: 500;
+}
+
+.chips {
+  flex-basis: 100%;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-top: 2px;
+}
+
+.chips::-webkit-scrollbar { display: none; }
+
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1.5px solid transparent;
+  border-radius: 18px;
+  background: var(--panel);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.chip span { color: var(--text2); }
+
+.chip.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); } /* the count stays grey */
+
+/* Cards: as many columns as fit at 220px or more, never more than four, because a column is at least a quarter
+   of the row. One column on a phone, three on the Astra upright, four on anything wider. */
+.grid {
+  max-width: var(--wide);
+  margin: var(--gap) auto calc(-1 * var(--gap)); /* takes back the last row's card margin (see .card) */
+  padding: 0 var(--r) 0 var(--l);
+  display: grid;
+  column-gap: var(--gap);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(220px, (100% - 3 * var(--gap)) / 4)), 1fr));
+}
+
+/* Each card takes two of the grid's rows as a subgrid, image then text, so the image row is as tall as the tallest
+   image in its row of cards: a card without one keeps its text level with its neighbours', and a row with no
+   images at all has no image row. The space between rows of cards is the cards' bottom margin, as a row gap
+   would also open between a card's own image and text. */
+.card {
+  position: relative;
+  isolation: isolate; /* its layers (the source link above the stretched link) stay inside it, below the header */
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  margin-bottom: var(--gap);
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+}
+
+.card img {
+  grid-row: 1;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: var(--panel);
+}
+
+.card .text { grid-row: 2; padding: 12px 16px 16px; }
+
+.card h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+/* The title is the card's link, so a screen reader names the link by the title alone; a layer stretched over the
+   whole card makes all of it open the article. The keyboard's focus ring goes round the card. */
+.card .open::after { content: ""; position: absolute; inset: 0; }
+
+.card .open:focus-visible { outline: none; }
+
+/* The source name is a link of its own, to that feed's articles, above the card's stretched link. */
+.card .src { position: relative; z-index: 1; }
+
+.card:has(.open:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+/* An article you opened stays: its title greys at once (:visited, no script needed), and from the next load on, its
+   image is black and white and a little faded too. */
+.card .open:visited, .card.read .open { color: var(--text2); }
+.card.read img { filter: grayscale(1) opacity(.7); }
+
+.meta { margin: 0; color: var(--text2); font-size: 13px; }
+
+.sum {
+  margin: 8px 0 0;
+  color: var(--text2);
+  font-size: 14px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.empty { grid-column: 1 / -1; padding: 48px 0; color: var(--text2); text-align: center; }
+
+.pager { display: flex; align-items: center; justify-content: center; gap: var(--gap); margin: var(--gap) 0 0; }
+
+/* On the first or last page the missing button keeps its place, so the count and the other button don't move. */
+.pager .off { visibility: hidden; }
+
+/* The feeds and settings pages. */
+.list {
+  max-width: var(--narrow);
+  margin: var(--gap) auto 0;
+  padding: 0 var(--r) 0 var(--l);
+  display: grid;
+  gap: 8px;
+}
+
+/* A feed in its folder's card: a row under a hairline, its edit pencil at the end. */
+.row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-top: 1px solid var(--divider);
+  scroll-margin-top: 80px;
+}
+
+.row .info { min-width: 0; }
+
+.row .name { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-weight: 500; }
+
+.row .name .meta { font-weight: 400; }
+
+.row p { margin: 4px 0 0; }
+
+.err { color: var(--warning); font-size: 13px; overflow-wrap: anywhere; }
+
+/* A settings card with a title, as LDAC Lock's; Appearance is a row of equal segments. */
+.section {
+  padding: 20px;
+  background: var(--card);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+}
+
+.section h2 { margin: 0 0 16px; font-size: 20px; font-weight: 500; }
+
+.segs { display: flex; gap: 8px; }
+
+.seg {
+  flex: 1;
+  height: 48px;
+  padding: 0 6px;
+  border: 1.5px solid transparent;
+  border-radius: 24px;
+  background: var(--panel);
+  font-size: 14px;
+}
+
+.seg.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); }
+
+/* The version and copyright, below the Settings cards: centred and grey as in LDAC Lock, --gap (16px) below the
+   last card (8px margin plus the list's 8px gap). */
+.copyright { margin: 8px 0 0; color: var(--text2); font-size: 15px; text-align: center; }
+
+/* Forms on the feeds pages: fields on the panel grey with a hairline edge, as tall as the pill buttons beside them. */
+input[type="text"], select {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+input[type="text"]:focus, select:focus { outline: 2px solid var(--accent-text); outline-offset: -1px; }
+
+/* The file chooser hugs its text (field-sizing; a browser without it keeps its fixed width), and its button is a
+   pill like Import beside it. */
+input[type="file"] { max-width: 100%; color: var(--text2); font: inherit; font-size: 14px; field-sizing: content; }
+
+input[type="file"]::file-selector-button {
+  height: 40px;
+  margin-right: 10px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+
+.stack { display: grid; gap: 12px; }
+
+.stack > .pill { justify-self: start; }
+
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.field { display: grid; gap: 6px; }
+
+.field > span { color: var(--text2); font-size: 13px; }
+
+.check { display: flex; align-items: center; gap: 10px; }
+
+.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.inline.grow { flex: 1; flex-wrap: nowrap; min-width: 14rem; }
+
+.push { margin-left: auto; } /* to the right of its row: OPML's file and Import, with Export on the left */
+
+.choices { margin-bottom: 12px; }
+
+.gap { margin: 12px 0 0; }
+
+.pill.primary { background: var(--accent); color: var(--on-accent); }
+
+.pill.danger { color: var(--warning); }
+
+.link { color: var(--accent-text); }
+
+.section > p.meta { margin: 0 0 12px; }
+
+.section > p.err { margin: 0 0 6px; }
+
+/* A folder on the feeds page: a card that folds open (<details>, no script; one at a time, as they share a name),
+   its failing feeds counted in red after its name, its feeds as rows divided by hairlines, and its Rename and Remove
+   at the foot. */
+.group {
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  scroll-margin-top: 80px;
+}
+
+.group > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 12px 14px 16px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.group > summary::-webkit-details-marker { display: none; }
+
+.gname { min-width: 0; overflow-wrap: anywhere; font-size: 17px; font-weight: 500; } /* a long name wraps */
+
+.group > summary .meta { flex: 1; }
+
+.chev { flex: none; color: var(--text2); transition: transform .15s; }
+
+.group[open] > summary .chev { transform: rotate(180deg); }
+
+/* The open folder keeps its name and chevron in the accent, as a chosen chip does, not only while hovered. */
+.group[open] > summary .gname, .group[open] > summary .chev { color: var(--accent-text); }
+
+/* Three sections: the folders as one block, --gap (16px, as between article cards and below the header) from Add a
+   feed above and OPML below, twice the 8px between folders. */
+.section + .group, .group + .section { margin-top: calc(var(--gap) - 8px); }
+
+.folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--divider);
+}
+
+/* A confirmation is a slim card in green, as LDAC Lock's success colour; an error the same card in red. */
+.note {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--green);
+}
+
+.note.err { color: var(--warning); }
+
+/* One column of cards, below 488px (2 × 220px + the 16px gap + 2 × 16px margins, where .grid makes its second
+   column): what's marked .wide goes (a feed's folder in the breadcrumb, the Feeds icon), and paired form fields
+   stack. Last, so it overrides the rules above. */
+@media (max-width: 487.98px) {
+  .wide { display: none; }
+  .pair { grid-template-columns: 1fr; }
+}
+
+/* No fades and no turning chevron for those who asked their device for less motion. */
+/* A solid header for those who asked their device for less transparency. */
+@media (prefers-reduced-transparency: reduce) {
+  .bar { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon, .pill, .chip, .seg, .card, .chev, .brand { transition: none; }
+}

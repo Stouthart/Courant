@@ -1,0 +1,26 @@
+{{define "settings"}}{{template "top" .}}
+<header class="bar"><div class="in">
+<div class="lead"><a class="icon" href="/" title="Articles" aria-label="Back to articles">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Settings</span></h1></div>
+</div></header>
+<main class="list">
+<section class="section">
+<h2 id="appearance">Appearance</h2>
+<form class="segs" method="post" action="/settings/theme" role="group" aria-labelledby="appearance">
+<button class="seg{{if eq .Theme ""}} on{{end}}" name="theme" value="system" aria-pressed="{{eq .Theme ""}}">System</button>
+<button class="seg{{if eq .Theme "light"}} on{{end}}" name="theme" value="light" aria-pressed="{{eq .Theme "light"}}">Light</button>
+<button class="seg{{if eq .Theme "dark"}} on{{end}}" name="theme" value="dark" aria-pressed="{{eq .Theme "dark"}}">Dark</button>
+</form>
+</section>
+<section class="section">
+<h2 id="markall">Mark all read</h2>
+<p class="meta">A button in the header that marks every unread article in the folder or feed you're viewing as read. This device only.</p>
+<form class="segs" method="post" action="/settings/markall" role="group" aria-labelledby="markall">
+<button class="seg{{if not .MarkAll}} on{{end}}" name="markall" value="off" aria-pressed="{{not .MarkAll}}">Off</button>
+<button class="seg{{if .MarkAll}} on{{end}}" name="markall" value="on" aria-pressed="{{.MarkAll}}">On</button>
+</form>
+</section>
+<p class="copyright">Courant {{version}} · Copyright © 2026 Stouthart</p>
+</main>
+</body>
+</html>
+{{end}}

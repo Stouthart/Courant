@@ -1,0 +1,33 @@
+{{define "top"}}<!doctype html>
+<html lang="en"{{with .Theme}} data-theme="{{.}}"{{end}}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+{{if eq .Theme "light"}}<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#FFFFFF">
+{{else if eq .Theme "dark"}}<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#121314">
+{{else}}<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121314" media="(prefers-color-scheme: dark)">
+{{end}}<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" href="/static/favicon.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/style.css?v={{.V}}">
+<title>Courant › {{with .Parent}}{{.}} › {{end}}{{.Title}}</title>
+</head>
+<body>
+{{end}}
+
+{{/* The breadcrumb before a page's own name in its heading, as in its tab title: Courant in green on every screen,
+   the page above it (a feed's folder, Feeds above a feed) only from two columns up, as a phone has the chip. */}}
+{{define "trail"}}<span class="trail"><a class="brand" href="/">Courant</a> ›{{with .Parent}}<span class="wide"> {{.}} ›</span>{{end}}</span>{{end}}
+
+{{define "notes"}}{{with .Note}}<p class="note" role="status">{{.}}</p>
+{{end}}{{with .Err}}<p class="note err" role="alert">{{.}}</p>
+{{end}}{{end}}
+
+{{define "folder-select"}}<select name="folder" aria-label="Folder">
+<option value="0"{{if eq .Sel 0}} selected{{end}}>No folder</option>
+{{range .FolderList}}<option value="{{.ID}}"{{if eq .ID $.Sel}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>{{end}}

@@ -1,0 +1,33 @@
+{{define "feed"}}{{template "top" .}}
+<header class="bar"><div class="in">
+<div class="lead"><a class="icon" href="{{.Back}}" title="Feeds" aria-label="Back to feeds">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">{{.Edit.Title}}</span></h1></div>
+</div></header>
+<main class="list">
+{{template "notes" .}}
+<section class="section">
+<h2>Feed</h2>
+<form class="stack" method="post" action="/feeds/{{.Edit.ID}}">
+<label class="field"><span>Name</span><input type="text" name="title" value="{{.Edit.Title}}" required></label>
+<div class="field"><span>Folder</span><div class="pair">{{template "folder-select" .}}<input type="text" name="newfolder" placeholder="or a new folder" aria-label="New folder"></div></div>
+<label class="field"><span>Feed address</span><input type="text" name="url" value="{{.Edit.URL}}" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+<button class="pill primary">Save</button>
+</form>
+</section>
+<section class="section">
+<h2>Status</h2>
+{{with .Edit}}{{if .Errors}}<p class="err">{{.LastError}} · failed {{.Errors}}× · last OK {{if .LastOK}}{{ago .LastOK}}{{else}}never{{end}}</p>
+{{else}}<p class="meta">Checked every {{every .Interval}} · next {{when .Next}} · last OK {{if .LastOK}}{{ago .LastOK}}{{else}}never{{end}}</p>
+{{end}}<p class="meta">{{num .Unread}} unread{{with .Site}} · <a class="link" href="{{.}}">open the site</a>{{end}}</p>
+<form class="gap" method="post" action="/feeds/{{.ID}}/check"><button class="pill">Check now</button></form>
+{{end}}</section>
+<section class="section">
+<h2>Remove</h2>
+<form class="stack" method="post" action="/feeds/{{.Edit.ID}}/remove">
+<label class="check"><input type="checkbox" name="sure" value="yes" required> Remove this feed and its articles</label>
+<button class="pill danger">Remove</button>
+</form>
+</section>
+</main>
+</body>
+</html>
+{{end}}
