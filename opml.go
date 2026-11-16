@@ -29,9 +29,11 @@ func importOPML(st *store, file string) (int, error) {
 }
 
 // readOPML adds the feeds in OPML, each top-level outline becoming a folder, and returns how many were new.
-// Feeds already in the database are left as they are.
+// Feeds already in the database are left as they are. Other XML, such as a feed itself, is refused rather than
+// read as an OPML file without feeds.
 func readOPML(st *store, r io.Reader) (int, error) {
 	var doc struct {
+		XMLName  xml.Name  `xml:"opml"`
 		Outlines []outline `xml:"body>outline"`
 	}
 	if err := xml.NewDecoder(r).Decode(&doc); err != nil {

@@ -1,7 +1,8 @@
 /* LDAC Lock's Studio palette (VS Code's Light and Dark 2026): white or near-black greys, neutral text, one blue
-   accent, and LDAC Lock's green for the app's name. Fills take --accent, text and icons --accent-text; a chosen
-   segment or chip a wash of it with an accent edge. Each colour is light-dark(light, dark): color-scheme picks the
-   side, from the device, or from Appearance in Settings, which the server writes as data-theme on <html>. */
+   accent, and LDAC Lock's green for the app's name and the hearts on favourites. Fills take --accent, text and
+   icons --accent-text; a chosen segment or chip a wash of it with an accent edge. Each colour is
+   light-dark(light, dark): color-scheme picks the side, from the device, or from Appearance in Settings, which the
+   server writes as data-theme on <html>. */
 :root {
   color-scheme: light dark;
   --bg: light-dark(#FFFFFF, #121314);
@@ -22,6 +23,9 @@
   --narrow: 900px; /* the feeds and settings pages */
   --l: max(16px, env(safe-area-inset-left));
   --r: max(16px, env(safe-area-inset-right));
+  /* The header's height without the chips: its top padding (more under a notch), the 40px icon row, 10px and its
+     1px border. What a page jumps to (#…) lands --gap below the header, where its first card sits. */
+  --bar: calc(max(10px, env(safe-area-inset-top)) + 51px);
 }
 
 :root[data-theme="light"] { color-scheme: light; }
@@ -103,7 +107,7 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 
 .actions { display: flex; gap: 8px; }
 
-/* Round icon buttons; Mark all read, the main action, is filled with the accent. */
+/* Round icon buttons. */
 .icon {
   display: inline-grid;
   place-items: center;
@@ -114,16 +118,14 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   color: var(--text);
 }
 
-.icon.primary { background: var(--accent); color: var(--on-accent); }
-
 .icon, .pill, .chip, .seg, .card, .brand { transition: color .15s, border-color .15s, filter .15s; }
 
 /* Hover only where there is a pointer: on a touch screen a tap would leave it stuck on. Text and icons turn to
-   the accent; Mark all read, already accent, and the green Courant brighten; a card gets an accent edge. */
+   the accent; Add and Save, already accent, and the green Courant brighten; a card gets an accent edge. */
 @media (hover: hover) {
   .icon:hover, .pill:hover, .chip:hover, .seg:hover { color: var(--accent-text); } /* a chip's count stays grey */
   input[type="file"]::file-selector-button:hover { color: var(--accent-text); }
-  .icon.primary:hover, .pill.primary:hover { color: var(--on-accent); filter: brightness(1.15); }
+  .pill.primary:hover { color: var(--on-accent); filter: brightness(1.15); }
   .pill.danger:hover { color: var(--warning); filter: brightness(1.15); }
   h1 .brand:hover { filter: brightness(1.15); }
   .link:hover, .row .name a:hover, .card .src:hover, .group > summary:hover .gname, .group > summary:hover .chev {
@@ -173,6 +175,11 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 
 .chip.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); } /* the count stays grey */
 
+/* Favourites, the heart before All: a round chip with an icon in place of a name, filled while chosen. */
+.chip.heart { width: 36px; padding: 0; justify-content: center; }
+
+.chip.heart .i { width: 18px; height: 18px; }
+
 /* Cards: as many columns as fit at 220px or more, never more than four, because a column is at least a quarter
    of the row. One column on a phone, three on the Astra upright, four on anything wider. */
 .grid {
@@ -200,6 +207,7 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   background: var(--card);
   border: 1px solid var(--divider);
   border-radius: 12px;
+  scroll-margin-top: calc(var(--bar) + 46px + var(--gap)); /* after its heart, #c<id>; 8px and the 38px chip row */
 }
 
 .card img {
@@ -236,6 +244,47 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 
 .card:has(.open:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
+/* Favourites: a heart at the end of the source line, drawn by a mask, so a card's markup is a bare button. With a
+   pointer it shows while the card is hovered, and stays on a favourite; on a touch screen a favourite shows it, as a
+   sign only (a tap goes on to the article), and other cards don't. It's green, Courant's own colour, for what you
+   keep, also under the pointer, as the click would make it; the heart chip stays blue, as every chosen chip. */
+.card .fav {
+  display: none;
+  float: right;
+  position: relative;
+  z-index: 1; /* above the card's stretched link, as the source name */
+  width: 18px;
+  height: 18px;
+}
+
+/* The heart is drawn on a layer of its own: a mask on the button itself would hide its focus ring too. */
+.card .fav::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.card .fav.on { color: var(--green); }
+
+.card .fav.on::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/%3E%3C/svg%3E");
+}
+
+@media (hover: hover) {
+  .card .fav { display: block; opacity: 0; transition: opacity .15s, color .15s; }
+  .card:hover .fav, .card .fav:focus-visible, .card .fav.on { opacity: 1; }
+  .card .fav:hover { color: var(--green); }
+}
+
+@media (hover: none) {
+  .card .fav.on { display: block; pointer-events: none; }
+}
+
 /* An article you opened stays: its title greys at once (:visited, no script needed), and from the next load on, its
    image is black and white and a little faded too. */
 .card .open:visited, .card.read .open { color: var(--text2); }
@@ -270,6 +319,9 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   gap: 8px;
 }
 
+/* What the Feeds page comes back to: a folder (#folder-…), a feed (#feed-N) or the OPML card (#opml). */
+.group, .row, .section { scroll-margin-top: calc(var(--bar) + var(--gap)); }
+
 /* A feed in its folder's card: a row under a hairline, its edit pencil at the end. */
 .row {
   display: grid;
@@ -278,7 +330,6 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   gap: 12px;
   padding: 12px 12px 12px 16px;
   border-top: 1px solid var(--divider);
-  scroll-margin-top: 80px;
 }
 
 .row .info { min-width: 0; }
@@ -300,6 +351,11 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 }
 
 .section h2 { margin: 0 0 16px; font-size: 20px; font-weight: 500; }
+
+/* A card title with its numbers beside it, as a folder's on the feeds page: the failing in red, then the rest. */
+.section > .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 16px; }
+
+.section > .head h2 { margin: 0; }
 
 .segs { display: flex; gap: 8px; }
 
@@ -393,7 +449,6 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
   background: var(--card);
   border: 1px solid var(--divider);
   border-radius: 12px;
-  scroll-margin-top: 80px;
 }
 
 .group > summary {
@@ -418,9 +473,10 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 /* The open folder keeps its name and chevron in the accent, as a chosen chip does, not only while hovered. */
 .group[open] > summary .gname, .group[open] > summary .chev { color: var(--accent-text); }
 
-/* Three sections: the folders as one block, --gap (16px, as between article cards and below the header) from Add a
-   feed above and OPML below, twice the 8px between folders. */
-.section + .group, .group + .section { margin-top: calc(var(--gap) - 8px); }
+/* Cards stand --gap (16px, as between article cards and below the header) apart: Settings' Feeds and Appearance, a
+   feed's Feed, Status and Remove, and on the feeds page the folders as one block between Add a feed and OPML. Only
+   the folders themselves keep the list's 8px, as one block. */
+.section + .section, .section + .group, .group + .section { margin-top: calc(var(--gap) - 8px); }
 
 .folder {
   display: flex;
@@ -444,10 +500,11 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 .note.err { color: var(--warning); }
 
 /* One column of cards, below 488px (2 × 220px + the 16px gap + 2 × 16px margins, where .grid makes its second
-   column): what's marked .wide goes (a feed's folder in the breadcrumb, the Feeds icon), and paired form fields
-   stack. Last, so it overrides the rules above. */
+   column): what's marked .wide goes (a feed's folder in the breadcrumb, the way to Feeds on Settings, whose card
+   then keeps only its title line), and paired form fields stack. Last, so it overrides the rules above. */
 @media (max-width: 487.98px) {
   .wide { display: none; }
+  .section > .head:has(+ .wide) { margin-bottom: 0; }
   .pair { grid-template-columns: 1fr; }
 }
 
@@ -458,5 +515,5 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .icon, .pill, .chip, .seg, .card, .chev, .brand { transition: none; }
+  .icon, .pill, .chip, .seg, .card, .chev, .brand, .card .fav { transition: none; }
 }

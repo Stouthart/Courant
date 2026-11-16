@@ -1,21 +1,26 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"strings"
+	"time"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const schema = `
-CREATE TABLE IF NOT EXISTS folders (
-  id     INTEGER PRIMARY KEY,
+// foldersTable and feedsTable are their columns, AUTOINCREMENT for the reason itemsTable is: a page still open
+// elsewhere, or a check under way, holds a folder's or a feed's id, and a folder goes by itself with its last feed.
+const foldersTable = `
+  id     INTEGER PRIMARY KEY AUTOINCREMENT, -- never one a deleted folder had
   name   TEXT NOT NULL UNIQUE,
   in_all INTEGER NOT NULL DEFAULT 1 -- 0: its articles are left out of All
-);
-CREATE TABLE IF NOT EXISTS feeds (
-  id         INTEGER PRIMARY KEY,
+`
+
+const feedsTable = `
+  id         INTEGER PRIMARY KEY AUTOINCREMENT, -- never one a deleted feed had
   folder_id  INTEGER REFERENCES folders (id),
   title      TEXT NOT NULL,
   url        TEXT NOT NULL UNIQUE,
@@ -27,28 +32,49 @@ CREATE TABLE IF NOT EXISTS feeds (
   next_check INTEGER NOT NULL DEFAULT 0,    -- unix time
   errors     INTEGER NOT NULL DEFAULT 0,    -- failures in a row
   last_error TEXT NOT NULL DEFAULT '',
-  last_ok    INTEGER NOT NULL DEFAULT 0     -- unix time
-);
-CREATE TABLE IF NOT EXISTS items (
-  id        INTEGER PRIMARY KEY,
-  feed_id   INTEGER NOT NULL REFERENCES feeds (id) ON DELETE CASCADE,
-  guid      TEXT NOT NULL,
-  title     TEXT NOT NULL,
-  link      TEXT NOT NULL,
-  summary   TEXT NOT NULL,
-  image     TEXT NOT NULL,
-  published INTEGER NOT NULL,
-  read      INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (feed_id, guid)
-);
--- The article pages, newest first, read or not.
+  last_ok    INTEGER NOT NULL DEFAULT 0,    -- unix time
+  total      INTEGER NOT NULL DEFAULT 0,    -- its items, and
+  unread     INTEGER NOT NULL DEFAULT 0     -- the unread ones among them: both kept by triggers (countTriggers)
+`
+
+const schema = `
+CREATE TABLE IF NOT EXISTS folders (` + foldersTable + `);
+CREATE TABLE IF NOT EXISTS feeds (` + feedsTable + `);
+CREATE TABLE IF NOT EXISTS items (` + itemsTable + `);
+-- The article pages, newest first, read or not: All walks this one.
 DROP INDEX IF EXISTS items_unread;
 CREATE INDEX IF NOT EXISTS items_newest ON items (published DESC, id DESC);
--- The unread counts per feed and per folder: without it SQLite walks all unread items for each (20 ms → 0.3 ms).
-CREATE INDEX IF NOT EXISTS items_feed_unread ON items (feed_id) WHERE read = 0;
+-- A folder's or a feed's pages start from their feeds' own newest, so a small one doesn't walk everyone's (on the
+-- router: a feed of 4 articles 17 ms → 1.4 ms).
+CREATE INDEX IF NOT EXISTS items_feed_newest ON items (feed_id, published DESC, id DESC);
+-- The same two walks over the unread articles alone, for a device that hides the read ones: however many are
+-- read, a page finds its unread ones at once (100,000 articles with one unread: 26 ms → 0.03 ms).
+CREATE INDEX IF NOT EXISTS items_unread_newest ON items (published DESC, id DESC) WHERE read = 0;
+CREATE INDEX IF NOT EXISTS items_feed_unread_newest ON items (feed_id, published DESC, id DESC) WHERE read = 0;
+-- For counting, which the feeds' own total and unread do now.
+DROP INDEX IF EXISTS items_feed_unread;
+DROP INDEX IF EXISTS items_feed_read;
 CREATE INDEX IF NOT EXISTS feeds_folder ON feeds (folder_id);
 -- Folder names are unique however they're capitalised, so Tech and tech can't both exist.
 CREATE UNIQUE INDEX IF NOT EXISTS folders_name_nocase ON folders (name COLLATE NOCASE);
+`
+
+// itemsTable is the items' columns. AUTOINCREMENT, as an id outlives its item: a page still open elsewhere has it on
+// its cards, and Mark read's watermark is one. A plain INTEGER PRIMARY KEY hands the highest id out again once its
+// item is gone (its feed removed), and an old page would then open, favour or mark read a newer article.
+const itemsTable = `
+  id           INTEGER PRIMARY KEY AUTOINCREMENT, -- never one a deleted item had
+  feed_id      INTEGER NOT NULL REFERENCES feeds (id) ON DELETE CASCADE,
+  guid         TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  link         TEXT NOT NULL,
+  summary      TEXT NOT NULL,
+  image        TEXT NOT NULL,
+  published    INTEGER NOT NULL,
+  read         INTEGER NOT NULL DEFAULT 0,
+  favourite_at INTEGER NOT NULL DEFAULT 0, -- unix time it was made a favourite; 0 for not
+  UNIQUE (feed_id, guid)
+
 `
 
 // store keeps folders, feeds and their items in one SQLite file. Writes go through db, a single connection, so
@@ -95,21 +121,29 @@ type card struct {
 	Image     string
 	Published int64
 	Read      bool
+	Favourite bool // one of the favourites
 }
 
-// scope narrows the article pages to a folder or a single feed; both 0 is everything.
-type scope struct{ folder, feed int64 }
+// scope narrows the article pages to a folder, a single feed or the favourites; all zero is All. unread leaves the
+// read ones out, for a device that hides them (Settings › Read articles).
+type scope struct {
+	folder, feed int64
+	favourites   bool
+	unread       bool
+}
 
-// feedName is a feed as its address needs it.
+// feedName is a feed as its address and the counts need it: its items and the unread ones among them.
 type feedName struct {
 	ID, FolderID int64
 	Title        string
+	All, Unread  int
 }
 
 type folder struct {
 	ID     int64
 	Name   string
 	Slug   string // its address, /<slug>, set by withSlugs
+	InAll  bool   // false: its articles are left out of All
 	Unread int
 }
 
@@ -158,16 +192,214 @@ func openStore(path string) (*store, error) {
 	return &store{db, ro}, nil
 }
 
+// countTriggers keep each feed's total and unread as its items come, go and are read, whatever the statement, so a
+// page reads them from 100 feeds rather than counting every item (on the router 6 ms → 0.5). An item never changes
+// feed, but if one did, both feeds would still be right.
+const countTriggers = `
+CREATE TRIGGER IF NOT EXISTS feed_counts_insert AFTER INSERT ON items BEGIN
+  UPDATE feeds SET total = total + 1, unread = unread + (NEW.read = 0) WHERE id = NEW.feed_id;
+END;
+CREATE TRIGGER IF NOT EXISTS feed_counts_delete AFTER DELETE ON items BEGIN
+  UPDATE feeds SET total = total - 1, unread = unread - (OLD.read = 0) WHERE id = OLD.feed_id;
+END;
+CREATE TRIGGER IF NOT EXISTS feed_counts_update AFTER UPDATE OF read, feed_id ON items
+WHEN OLD.read IS NOT NEW.read OR OLD.feed_id IS NOT NEW.feed_id BEGIN
+  UPDATE feeds SET total = total - 1, unread = unread - (OLD.read = 0) WHERE id = OLD.feed_id;
+  UPDATE feeds SET total = total + 1, unread = unread + (NEW.read = 0) WHERE id = NEW.feed_id;
+END;
+`
+
 // migrate adds the columns a database made by an older Courant lacks: CREATE TABLE IF NOT EXISTS leaves an
 // existing table as it is.
 func migrate(db *sql.DB) error {
 	var has bool
-	err := db.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('folders') WHERE name = 'in_all'`).Scan(&has)
-	if err != nil || has {
+	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('folders') WHERE name = 'in_all'`).
+		Scan(&has); err != nil {
 		return err
 	}
-	_, err = db.Exec(`ALTER TABLE folders ADD COLUMN in_all INTEGER NOT NULL DEFAULT 1`)
-	return err
+	if !has {
+		if _, err := db.Exec(`ALTER TABLE folders ADD COLUMN in_all INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+	}
+	// Favourites: when an article was made one, 0 for not, with an index for the few that are. A database from the
+	// day they were called Read later has the column as saved_at, and keeps what it holds.
+	var saved, favourite bool
+	if err := db.QueryRow(`SELECT COALESCE(SUM(name = 'saved_at'), 0) > 0, COALESCE(SUM(name = 'favourite_at'), 0) > 0
+		FROM pragma_table_info('items')`).Scan(&saved, &favourite); err != nil {
+		return err
+	}
+	switch {
+	case saved:
+		if _, err := db.Exec(`DROP INDEX IF EXISTS items_saved;
+			ALTER TABLE items RENAME COLUMN saved_at TO favourite_at`); err != nil {
+			return err
+		}
+	case !favourite:
+		if _, err := db.Exec(`ALTER TABLE items ADD COLUMN favourite_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	if err := autoincrementItems(db); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS items_favourite ON items (favourite_at) WHERE favourite_at > 0`); err != nil {
+		return err
+	}
+	// The feeds' counts are only as good as their triggers: a database without them gets them, the columns if need
+	// be, and its counts once, together.
+	if err := db.QueryRow(`SELECT COUNT(*) = 3 FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'feed_counts_%'`).
+		Scan(&has); err != nil {
+		return err
+	}
+	if !has {
+		if err := addCounts(db); err != nil {
+			return err
+		}
+	}
+	if err := autoincrementSubscriptions(db); err != nil {
+		return err
+	}
+	// One article per link in a feed, as some feeds give one article several guids (BBC: …#2, …#8). Copies stored
+	// before that rule go, once: the oldest stays, read if any copy was, and a favourite if any copy was.
+	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'index' AND name = 'items_feed_link'`).
+		Scan(&has); err != nil || has {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE items SET read = 1 WHERE read = 0 AND EXISTS
+			(SELECT 1 FROM items d WHERE d.feed_id = items.feed_id AND d.link = items.link AND d.read = 1);
+		UPDATE items SET favourite_at =
+			(SELECT MAX(d.favourite_at) FROM items d WHERE d.feed_id = items.feed_id AND d.link = items.link)
+		WHERE favourite_at = 0 AND EXISTS
+			(SELECT 1 FROM items d WHERE d.feed_id = items.feed_id AND d.link = items.link AND d.favourite_at > 0);
+		DELETE FROM items WHERE id NOT IN (SELECT MIN(id) FROM items GROUP BY feed_id, link);
+		CREATE UNIQUE INDEX items_feed_link ON items (feed_id, link);`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// autoincrementSubscriptions rebuilds folders and feeds from before AUTOINCREMENT, as autoincrementItems does the
+// items: copies with every id, count and setting kept, in one transaction. The items point at the feeds, so foreign
+// keys go off around it (SQLite can't switch them inside a transaction), as dropping feeds would otherwise take
+// every item with it; a foreign key check before the commit stands in for them. The count triggers name the feeds,
+// so they go first and come back with the schema's indexes. Only openStore calls it, before anything else uses the
+// database.
+func autoincrementSubscriptions(db *sql.DB) (err error) {
+	var done bool
+	if err := db.QueryRow(`SELECT COUNT(*) = 2 FROM sqlite_master
+		WHERE type = 'table' AND name IN ('folders', 'feeds') AND upper(sql) LIKE '%AUTOINCREMENT%'`).
+		Scan(&done); err != nil || done {
+		return err
+	}
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer func() { // on again, also after a failure
+		_, on := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
+		err = errors.Join(err, on)
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const folderCols = `id, name, in_all`
+	const feedCols = `id, folder_id, title, url, site, etag, modified, hash, interval, next_check, errors, last_error,
+		last_ok, total, unread`
+	// A table that had AUTOINCREMENT already (one of the two) keeps its sequence, which may be past its highest id.
+	if _, err := tx.Exec(`
+		DROP TRIGGER IF EXISTS feed_counts_insert;
+		DROP TRIGGER IF EXISTS feed_counts_delete;
+		DROP TRIGGER IF EXISTS feed_counts_update;
+		CREATE TABLE folders_new (` + foldersTable + `);
+		CREATE TABLE feeds_new (` + feedsTable + `);
+		INSERT INTO folders_new (` + folderCols + `) SELECT ` + folderCols + ` FROM folders;
+		INSERT INTO feeds_new (` + feedCols + `) SELECT ` + feedCols + ` FROM feeds;
+		UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'folders'), 0))
+			WHERE name = 'folders_new';
+		UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'feeds'), 0))
+			WHERE name = 'feeds_new';
+		DROP TABLE feeds;
+		DROP TABLE folders;
+		ALTER TABLE folders_new RENAME TO folders;
+		ALTER TABLE feeds_new RENAME TO feeds;` + schema + countTriggers); err != nil {
+		return err
+	}
+	var broken bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_check)`).Scan(&broken); err != nil {
+		return err
+	}
+	if broken {
+		return errors.New("folders and feeds not rebuilt: a feed's folder or an item's feed is missing")
+	}
+	return tx.Commit()
+}
+
+// autoincrementItems rebuilds an items table from before AUTOINCREMENT, as SQLite can't add it to one: a copy with
+// every id kept, in one transaction, after which the schema puts back its indexes. Its triggers and items_feed_link
+// go with the old table: migrate then makes them again (addCounts, the link rule), counting afresh.
+func autoincrementItems(db *sql.DB) error {
+	var table string
+	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'`).
+		Scan(&table); err != nil {
+		return err
+	}
+	if strings.Contains(strings.ToUpper(table), "AUTOINCREMENT") {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const cols = `id, feed_id, guid, title, link, summary, image, published, read, favourite_at`
+	if _, err := tx.Exec(`CREATE TABLE items_new (` + itemsTable + `);
+		INSERT INTO items_new (` + cols + `) SELECT ` + cols + ` FROM items;
+		DROP TABLE items;
+		ALTER TABLE items_new RENAME TO items;` + schema); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// addCounts gives the feeds their total and unread columns if they lack them, the triggers that keep them, and
+// their counts as they are now, in one transaction.
+func addCounts(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, col := range []string{"total", "unread"} {
+		var has bool
+		if err := tx.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('feeds') WHERE name = ?`, col).
+			Scan(&has); err != nil {
+			return err
+		}
+		if !has {
+			if _, err := tx.Exec(`ALTER TABLE feeds ADD COLUMN ` + col + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(countTriggers + `UPDATE feeds SET
+		total = (SELECT COUNT(*) FROM items WHERE feed_id = feeds.id),
+		unread = (SELECT COUNT(*) FROM items WHERE feed_id = feeds.id AND read = 0)`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *store) close() error {
@@ -345,8 +577,9 @@ func (s *store) saveFeed(f feed, next int64) error {
 	return err
 }
 
-// addItems stores the items a feed doesn't have yet and returns how many that were. An item it has already gets
-// the image the feed offers now, if it offers one, so a better choice of image reaches the cards on screen too.
+// addItems stores the items a feed doesn't have yet, by guid or by link, and returns how many that were. One it
+// has already takes the feed's current title and summary, and its image when the feed offers one: a reworded
+// headline, or a better choice of image, reaches the card on screen too.
 func (s *store) addItems(feedID int64, items []newItem) (int, error) {
 	if len(items) == 0 {
 		return 0, nil
@@ -356,13 +589,22 @@ func (s *store) addItems(feedID int64, items []newItem) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	// A guid or a link the feed has already adds nothing. That's checked before the insert rather than left to the
+	// conflict, as an insert that conflicts still uses up an id (AUTOINCREMENT): tens of thousands a day, as every
+	// check offers the stored items again. The conflict clause stays, as a safety net.
 	insert, err := tx.Prepare(`INSERT INTO items (feed_id, guid, title, link, summary, image, published, read)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (feed_id, guid) DO NOTHING`)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+		WHERE NOT EXISTS (SELECT 1 FROM items WHERE feed_id = ?1 AND (guid = ?2 OR link = ?4))
+		ON CONFLICT DO NOTHING`)
 	if err != nil {
 		return 0, err
 	}
 	defer insert.Close()
-	update, err := tx.Prepare(`UPDATE items SET image = ?1 WHERE feed_id = ?2 AND guid = ?3 AND image <> ?1`)
+	// One item gets the update, by its link if one has it, as one link is one article; a guid that names another
+	// item (a feed that reused it) changes nothing there.
+	update, err := tx.Prepare(`UPDATE items SET title = ?3, summary = ?4, image = iif(?5 = '', image, ?5)
+		WHERE id = (SELECT id FROM items WHERE feed_id = ?1 AND (guid = ?2 OR link = ?6) ORDER BY link = ?6 DESC LIMIT 1)
+		AND (title <> ?3 OR summary <> ?4 OR ?5 <> '' AND image <> ?5)`)
 	if err != nil {
 		return 0, err
 	}
@@ -375,34 +617,57 @@ func (s *store) addItems(feedID int64, items []newItem) (int, error) {
 		}
 		if n, _ := res.RowsAffected(); n == 1 {
 			added++
-		} else if it.Image != "" {
-			if _, err := update.Exec(it.Image, feedID, it.GUID); err != nil {
-				return 0, err
-			}
+		} else if _, err := update.Exec(feedID, it.GUID, it.Title, it.Summary, it.Image, it.Link); err != nil {
+			return 0, err
 		}
 	}
 	return added, tx.Commit()
 }
 
-// hasItem tells whether a feed's item is stored already.
-func (s *store) hasItem(feedID int64, guid string) bool {
+// hasItem tells whether a feed's item is stored already, under this guid or this link.
+func (s *store) hasItem(feedID int64, guid, link string) bool {
 	var one int
-	return s.ro.QueryRow(`SELECT 1 FROM items WHERE feed_id = ? AND guid = ?`, feedID, guid).Scan(&one) == nil
+	return s.ro.QueryRow(`SELECT 1 FROM items WHERE feed_id = ?1 AND (guid = ?2 OR link = ?3)`, feedID, guid, link).
+		Scan(&one) == nil
 }
-
-// inScope is the WHERE part shared by the article queries: in the scope's folder (?1) and feed (?2), read or not.
-// All, both 0, has only the feeds shownInAll.
-const inScope = `(?1 = 0 OR f.folder_id = ?1) AND (?2 = 0 OR i.feed_id = ?2) AND (?1 + ?2 > 0 OR ` + shownInAll + `)`
 
 // shownInAll is true for a feed (f) that has no folder, or whose folder is in All.
 const shownInAll = `f.folder_id IS NULL OR f.folder_id NOT IN (SELECT id FROM folders WHERE in_all = 0)`
 
+// from is the FROM and WHERE of a scope's article queries, items i and their feeds f, with the folder or feed for
+// ?1 (0 for All and Favourites, which have no ?1). Each kind of page has its own, so SQLite picks the index that
+// suits it: All walks items_newest; a folder or a feed starts from its feeds' items_feed_newest; Favourites from
+// its few in items_favourite, which SQLite has to be told, as it would rather walk items_newest.
+func (sc scope) from() (string, int64) {
+	const join = ` JOIN feeds f ON f.id = i.feed_id WHERE `
+	items, feedItems, unread := `items i`, `items i`, ""
+	if sc.unread { // the same walks over the unread ones alone, which SQLite has to be told too
+		items, feedItems = `items i INDEXED BY items_unread_newest`, `items i INDEXED BY items_feed_unread_newest`
+		unread = ` AND i.read = 0`
+	}
+	switch {
+	case sc.favourites:
+		return `items i INDEXED BY items_favourite` + join + `i.favourite_at > 0` + unread, 0
+	case sc.feed > 0:
+		return feedItems + join + `i.feed_id = ?1` + unread, sc.feed
+	case sc.folder > 0:
+		return feedItems + join + `f.folder_id = ?1` + unread, sc.folder
+	}
+	return items + join + `(` + shownInAll + `)` + unread, 0
+}
+
+// articlesQuery is the articles query for a scope, with the scope's ?1; ?2 and ?3 are the cursor, ?4 the limit.
+func articlesQuery(sc scope) (string, int64) {
+	from, id := sc.from()
+	return `SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.image, i.published, i.read, i.favourite_at > 0
+		FROM ` + from + ` AND (i.published < ?2 OR (i.published = ?2 AND i.id < ?3))
+		ORDER BY i.published DESC, i.id DESC LIMIT ?4`, id
+}
+
 // articles returns a scope's items, read or not, newest first, older than the (published, id) cursor.
 func (s *store) articles(sc scope, beforePub, beforeID int64, limit int) ([]card, error) {
-	rows, err := s.ro.Query(`SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.image, i.published, i.read
-		FROM items i JOIN feeds f ON f.id = i.feed_id
-		WHERE `+inScope+` AND (i.published < ?3 OR (i.published = ?3 AND i.id < ?4))
-		ORDER BY i.published DESC, i.id DESC LIMIT ?5`, sc.folder, sc.feed, beforePub, beforeID, limit)
+	q, id := articlesQuery(sc)
+	rows, err := s.ro.Query(q, id, beforePub, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +675,8 @@ func (s *store) articles(sc scope, beforePub, beforeID int64, limit int) ([]card
 	var cs []card
 	for rows.Next() {
 		var c card
-		if err := rows.Scan(&c.ID, &c.FeedID, &c.Feed, &c.Title, &c.Summary, &c.Image, &c.Published, &c.Read); err != nil {
+		err := rows.Scan(&c.ID, &c.FeedID, &c.Feed, &c.Title, &c.Summary, &c.Image, &c.Published, &c.Read, &c.Favourite)
+		if err != nil {
 			return nil, err
 		}
 		cs = append(cs, c)
@@ -418,48 +684,49 @@ func (s *store) articles(sc scope, beforePub, beforeID int64, limit int) ([]card
 	return cs, rows.Err()
 }
 
-// counts counts a scope's items and the unread ones among them; the folder chips have their counts from folders.
-func (s *store) counts(sc scope) (all, unread int, err error) {
-	err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(i.read = 0), 0) FROM items i JOIN feeds f ON f.id = i.feed_id
-		WHERE `+inScope, sc.folder, sc.feed).Scan(&all, &unread)
+// counts counts a scope's items and the unread ones among them, as sums of its feeds' counts from folders; only
+// Favourites count their own, from their index. A scope that leaves the read ones out has only its unread ones.
+func (s *store) counts(sc scope, fs []folder, ns []feedName) (all, unread int, err error) {
+	if sc.favourites {
+		err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(read = 0), 0) FROM items WHERE favourite_at > 0`).
+			Scan(&all, &unread)
+	} else {
+		out := make(map[int64]bool) // the folders left out of All
+		for _, f := range fs {
+			if !f.InAll {
+				out[f.ID] = true
+			}
+		}
+		for _, n := range ns {
+			if sc.feed > 0 && n.ID != sc.feed || sc.folder > 0 && n.FolderID != sc.folder || sc.feed+sc.folder == 0 && out[n.FolderID] {
+				continue
+			}
+			all, unread = all+n.All, unread+n.Unread
+		}
+	}
+	if sc.unread {
+		all = unread
+	}
 	return all, unread, err
 }
 
 // newerCount counts the items at or before the (published, id) cursor in the newest-first order: the
 // number shown on the pages before it.
 func (s *store) newerCount(sc scope, pub, id int64) (int, error) {
+	from, sid := sc.from()
 	var n int
-	err := s.ro.QueryRow(`SELECT COUNT(*) FROM items i JOIN feeds f ON f.id = i.feed_id
-		WHERE `+inScope+` AND (i.published > ?3 OR (i.published = ?3 AND i.id >= ?4))`,
-		sc.folder, sc.feed, pub, id).Scan(&n)
+	err := s.ro.QueryRow(`SELECT COUNT(*) FROM `+from+` AND (i.published > ?2 OR (i.published = ?2 AND i.id >= ?3))`,
+		sid, pub, id).Scan(&n)
 	return n, err
 }
 
 // cursorAt returns the (published, id) of the item at position n, counting from 0 in the newest-first
 // order: the cursor of the page that starts after it.
 func (s *store) cursorAt(sc scope, n int) (pub, id int64, err error) {
-	err = s.ro.QueryRow(`SELECT i.published, i.id FROM items i JOIN feeds f ON f.id = i.feed_id
-		WHERE `+inScope+` ORDER BY i.published DESC, i.id DESC LIMIT 1 OFFSET ?3`, sc.folder, sc.feed, n).
-		Scan(&pub, &id)
+	from, sid := sc.from()
+	err = s.ro.QueryRow(`SELECT i.published, i.id FROM `+from+` ORDER BY i.published DESC, i.id DESC LIMIT 1 OFFSET ?2`,
+		sid, n).Scan(&pub, &id)
 	return pub, id, err
-}
-
-// feedNames returns every feed's id, folder and title, for their addresses.
-func (s *store) feedNames() ([]feedName, error) {
-	rows, err := s.ro.Query(`SELECT id, COALESCE(folder_id, 0), title FROM feeds`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ns []feedName
-	for rows.Next() {
-		var n feedName
-		if err := rows.Scan(&n.ID, &n.FolderID, &n.Title); err != nil {
-			return nil, err
-		}
-		ns = append(ns, n)
-	}
-	return ns, rows.Err()
 }
 
 // markRead marks one item read and returns its link.
@@ -485,40 +752,59 @@ func (s *store) maxItemID() (int64, error) {
 	return id, err
 }
 
-// folders returns every folder with its unread count, A to Z, plus All's unread total.
-func (s *store) folders() ([]folder, int, error) {
-	rows, err := s.ro.Query(`SELECT fo.id, fo.name, COUNT(i.id)
-		FROM folders fo
-		LEFT JOIN feeds f ON f.folder_id = fo.id
-		LEFT JOIN items i ON i.feed_id = f.id AND i.read = 0
-		GROUP BY fo.id ORDER BY fo.name COLLATE NOCASE`)
+// feedCountsQuery lists every feed with its folder, title, items and unread ones, which the feeds keep themselves
+// (countTriggers): it never reads an item.
+const feedCountsQuery = `SELECT id, COALESCE(folder_id, 0), title, total, unread FROM feeds`
+
+// folders returns every folder, A to Z, with its unread count for its chip; every feed with its counts, for the
+// feeds' addresses and a page's own counts (counts); and All's unread, for its chip.
+func (s *store) folders() (fs []folder, ns []feedName, allUnread int, err error) {
+	rows, err := s.ro.Query(`SELECT id, name, in_all FROM folders ORDER BY name COLLATE NOCASE`)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
-	var fs []folder
 	for rows.Next() {
 		var f folder
-		if err := rows.Scan(&f.ID, &f.Name, &f.Unread); err != nil {
+		if err := rows.Scan(&f.ID, &f.Name, &f.InAll); err != nil {
 			rows.Close()
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		fs = append(fs, f)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
-	var total int
-	err = s.ro.QueryRow(`SELECT COUNT(*) FROM items i JOIN feeds f ON f.id = i.feed_id WHERE i.read = 0 AND (` +
-		shownInAll + `)`).Scan(&total)
-	return fs, total, err
+	if rows, err = s.ro.Query(feedCountsQuery); err != nil {
+		return nil, nil, 0, err
+	}
+	at := make(map[int64]int, len(fs)) // folder id → its place in fs
+	for i, f := range fs {
+		at[f.ID] = i
+	}
+	for rows.Next() {
+		var n feedName
+		if err := rows.Scan(&n.ID, &n.FolderID, &n.Title, &n.All, &n.Unread); err != nil {
+			rows.Close()
+			return nil, nil, 0, err
+		}
+		if i, ok := at[n.FolderID]; ok {
+			fs[i].Unread += n.Unread
+		}
+		ns = append(ns, n)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, 0, err
+	}
+	_, allUnread, err = s.counts(scope{}, fs, ns)
+	return fs, ns, allUnread, err
 }
 
 // feedList returns every feed, failing ones first, then by folder and title, A to Z; or only feed id when id > 0.
 func (s *store) feedList(id int64) ([]feedRow, error) {
 	rows, err := s.ro.Query(`SELECT f.id, COALESCE(f.folder_id, 0), COALESCE(fo.name, ''), f.title, f.url, f.site,
-		  f.last_error, f.interval, f.next_check, f.last_ok, f.errors,
-		  (SELECT COUNT(*) FROM items i WHERE i.feed_id = f.id AND i.read = 0)
+		  f.last_error, f.interval, f.next_check, f.last_ok, f.errors, f.unread
 		FROM feeds f LEFT JOIN folders fo ON fo.id = f.folder_id
 		WHERE ?1 = 0 OR f.id = ?1
 		ORDER BY f.errors = 0, fo.name COLLATE NOCASE, f.title COLLATE NOCASE`, id)
@@ -539,6 +825,13 @@ func (s *store) feedList(id int64) ([]feedRow, error) {
 	return fs, rows.Err()
 }
 
+// feedTotals counts every feed, every unread article, in All or not, and the feeds whose last check failed.
+func (s *store) feedTotals() (t totals, err error) {
+	err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(unread), 0), COALESCE(SUM(errors > 0), 0) FROM feeds`).
+		Scan(&t.Feeds, &t.Unread, &t.Failing)
+	return t, err
+}
+
 // refreshAll makes every working feed due now. Failing feeds keep their backoff: rechecking them would only make
 // Refresh wait for their timeouts.
 func (s *store) refreshAll() error {
@@ -546,8 +839,18 @@ func (s *store) refreshAll() error {
 	return err
 }
 
-// prune deletes items published before a unix time, read or not.
+// prune deletes items published before a unix time, read or not, but not the favourites.
 func (s *store) prune(before int64) error {
-	_, err := s.db.Exec(`DELETE FROM items WHERE published < ?`, before)
+	_, err := s.db.Exec(`DELETE FROM items WHERE published < ? AND favourite_at = 0`, before)
+	return err
+}
+
+// setFavourite makes an item one of the favourites, or takes it out again.
+func (s *store) setFavourite(id int64, on bool) error {
+	at := int64(0)
+	if on {
+		at = time.Now().Unix()
+	}
+	_, err := s.db.Exec(`UPDATE items SET favourite_at = ? WHERE id = ?`, at, id)
 	return err
 }

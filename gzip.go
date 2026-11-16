@@ -3,17 +3,19 @@ package main
 import (
 	"compress/gzip"
 	"io"
+	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 )
 
-// gzipped compresses text answers for browsers that accept gzip: an article page goes from 41 to 15 kB, the feeds
-// page from 55 to 5. Images, redirects, errors and range requests pass through as they are.
+// gzipped compresses text answers for browsers that accept gzip: an article page goes from 56 to 17 kB, the feeds
+// page from 68 to 8. Images, redirects, errors and range requests pass through as they are.
 func gzipped(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Add("Vary", "Accept-Encoding")
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") || r.Header.Get("Range") != "" {
+		if !acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ",")) || r.Header.Get("Range") != "" {
 			h.ServeHTTP(rw, r)
 			return
 		}
@@ -23,7 +25,29 @@ func gzipped(h http.Handler) http.Handler {
 	})
 }
 
-var gzipPool = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
+// acceptsGzip reads Accept-Encoding: gzip as a whole word, not refused with q=0. Browsers just list it; this is for
+// any other client that says no.
+func acceptsGzip(header string) bool {
+	for part := range strings.SplitSeq(header, ",") {
+		coding, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil || coding != "gzip" {
+			continue
+		}
+		if q, ok := params["q"]; ok {
+			v, err := strconv.ParseFloat(q, 64)
+			return err == nil && v > 0 && v <= 1
+		}
+		return true
+	}
+	return false
+}
+
+// gzipPool holds writers at the fastest level: on the router it compresses an article page in 1.9 ms, where the
+// default level takes 5.2 for 1.1 kB less.
+var gzipPool = sync.Pool{New: func() any {
+	gz, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	return gz
+}}
 
 // gzipWriter decides at the header whether to compress: only a 200 of a text type.
 type gzipWriter struct {

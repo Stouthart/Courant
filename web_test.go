@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -78,29 +79,41 @@ func TestNote(t *testing.T) {
 	}
 }
 
-// TestMarkAllSetting checks that Mark all read is hidden until a device turns it on in Settings.
-func TestMarkAllSetting(t *testing.T) {
+// TestMarkFolderRead checks Mark read at the foot of a folder on the Feeds page: that folder only, up to the newest
+// article the page knew of; and the article pages have no such button any more.
+func TestMarkFolderRead(t *testing.T) {
 	st := newTestStore(t)
+	music, news := mustFolder(t, st, "Music"), mustFolder(t, st, "News")
+	m, n := mustFeed(t, st, music, "https://example.com/m"), mustFeed(t, st, news, "https://example.com/n")
+	st.addItems(m, []newItem{{GUID: "m", Title: "M", Link: "https://example.com/m1", Published: 1000}})
+	st.addItems(n, []newItem{{GUID: "n", Title: "N", Link: "https://example.com/n1", Published: 1000}})
 	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
-	hasButton := func(cookie string) bool {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		if cookie != "" {
-			r.Header.Set("Cookie", cookie)
-		}
+	get := func(path string) string {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, r)
-		return strings.Contains(rec.Body.String(), `action="/read-all"`)
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
 	}
-	if hasButton("") {
-		t.Error("Mark all read shows without the setting")
+	if strings.Contains(get("/"), `action="/read-all"`) {
+		t.Error("the article page still has Mark all read")
 	}
-	r := httptest.NewRequest(http.MethodPost, "/settings/markall", strings.NewReader("markall=on"))
+	if page := get("/feeds"); strings.Count(page, ">Mark 1 read<") != 2 {
+		t.Fatal("the Feeds page lacks a Mark read for each folder with unread articles")
+	}
+	maxID, _ := st.maxItemID()
+	st.addItems(m, []newItem{{GUID: "later", Title: "L", Link: "https://example.com/m2", Published: 2000}}) // after the page
+	form := fmt.Sprintf("folder=%d&max=%d&back=%s", music.Int64, maxID, url.QueryEscape("/feeds?msg=marked&open=folder-1#folder-1"))
+	r := httptest.NewRequest(http.MethodPost, "/read-all", strings.NewReader(form))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
-	cookie := rec.Result().Cookies()
-	if len(cookie) != 1 || cookie[0].Value != "on" || !hasButton("markall=on") {
-		t.Errorf("turning it on: cookies %v", cookie)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/feeds?msg=marked&open=folder-1#folder-1" {
+		t.Fatalf("marking Music: %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if _, unread := pageCounts(t, st, scope{folder: music.Int64}); unread != 1 {
+		t.Errorf("Music has %d unread, want 1: the article that arrived after the page", unread)
+	}
+	if _, unread := pageCounts(t, st, scope{folder: news.Int64}); unread != 1 {
+		t.Error("marking Music read marked News too")
 	}
 }
 
@@ -148,6 +161,14 @@ func TestGzipped(t *testing.T) {
 	if resp := get("/redirect", "gzip"); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Content-Encoding") != "" {
 		t.Errorf("redirect changed: %d %v", resp.StatusCode, resp.Header)
 	}
+	for _, refused := range []string{"gzip;q=0", "br, gzip;q=0.000", "xgzip", "*;q=1, gzip;q=0"} {
+		if resp := get("/page", refused); resp.Header.Get("Content-Encoding") != "" {
+			t.Errorf("compressed for Accept-Encoding %q", refused)
+		}
+	}
+	if resp := get("/page", "gzip;q=0.5"); resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Error("not compressed for Accept-Encoding gzip;q=0.5")
+	}
 }
 
 // TestReadAllInvalidScope checks that a bad or negative number in Mark all read's form is refused, not taken as All.
@@ -169,8 +190,8 @@ func TestReadAllInvalidScope(t *testing.T) {
 			t.Errorf("%s: status %d, want 400", values, rec.Code)
 		}
 	}
-	if _, unread, err := st.counts(scope{}); err != nil || unread != 1 {
-		t.Fatalf("a bad form changed unread items: %d, %v", unread, err)
+	if _, unread := pageCounts(t, st, scope{}); unread != 1 {
+		t.Fatalf("a bad form changed unread items: %d", unread)
 	}
 }
 
@@ -233,5 +254,250 @@ func TestSaveFeedDuringCheck(t *testing.T) {
 	}
 	if fd, err := st.getFeed(id); err != nil || fd.URL != server.URL+"/new" {
 		t.Errorf("the running check saved the old address over the edit: %s, %v", fd.URL, err)
+	}
+}
+
+// TestSettingsFeedsCard checks the way to Feeds: not in the article header any more, but on Settings' Feeds card,
+// whose button phones don't get, with the totals and the failing feeds counted only when there are any.
+func TestSettingsFeedsCard(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	if strings.Contains(get("/"), `href="/feeds"`) {
+		t.Error("the article header still links to Feeds")
+	}
+	page := get("/settings")
+	if !strings.Contains(page, `<a class="pill wide" href="/feeds">`) ||
+		!strings.Contains(page, "1 feed · 0 unread</span></div>") || strings.Contains(page, "failing") {
+		t.Error("Settings lacks the Feeds card or its totals, or counts failing feeds when none fail")
+	}
+	// The unread total also counts a folder left out of All.
+	st.addItems(fid, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: 1000}})
+	news, _ := st.folderID("News")
+	st.setInAll(news.Int64, false)
+	if !strings.Contains(get("/settings"), "1 feed · 1 unread</span></div>") {
+		t.Error("the unread total leaves out a folder that's left out of All")
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET errors = 1 WHERE id = ?`, fid); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(get("/settings"), `<span class="err">1 failing</span>`) {
+		t.Error("Settings doesn't count the failing feed")
+	}
+	if feeds := get("/feeds"); !strings.Contains(feeds, `href="/settings" title="Settings"`) {
+		t.Error("the Feeds page's back arrow doesn't lead to Settings")
+	}
+}
+
+// TestStaticAddresses checks that the stylesheet and the icons carry the static files' hash in their addresses, so a
+// browser keeps them for good and fetches them again after a build that changes any of them; other addresses a day.
+func TestStaticAddresses(t *testing.T) {
+	st := newTestStore(t)
+	wb := newWeb(st, nil, &backups{st: st, dir: t.TempDir()})
+	h := wb.routes()
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+	page := get("/settings").Body.String()
+	for _, file := range []string{"style.css", "favicon.png", "apple-touch-icon.png"} {
+		addr := "/static/" + file + "?v=" + wb.assetHash
+		if !strings.Contains(page, addr) {
+			t.Errorf("the page doesn't link %s", addr)
+		}
+		if cc := get(addr).Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+			t.Errorf("%s: Cache-Control %q, want immutable", addr, cc)
+		}
+	}
+	if cc := get("/static/icon-192.png").Header().Get("Cache-Control"); cc != "public, max-age=86400" {
+		t.Errorf("an icon without the hash: Cache-Control %q, want a day", cc)
+	}
+}
+
+// TestHideRead checks Settings › Read articles: Hide leaves the read ones out of All, a folder and a feed, and out
+// of the counts the pager shows, but not out of Favourites; Show forgets the choice; an unknown value is refused.
+func TestHideRead(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	st.addItems(fid, []newItem{{GUID: "r", Title: "Read one", Link: "https://example.com/r", Published: 1000, Read: true},
+		{GUID: "u", Title: "Unread one", Link: "https://example.com/u", Published: 2000}})
+	if _, err := st.db.Exec(`UPDATE items SET favourite_at = 1 WHERE guid = 'r'`); err != nil {
+		t.Fatal(err)
+	}
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string, hide bool) string {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if hide {
+			r.AddCookie(&http.Cookie{Name: "read", Value: "hide"})
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Body.String()
+	}
+	feedPage := "/news/" + slug("Feed https://example.com/feed") // as mustFeed names it
+	for _, path := range []string{"/", "/news", feedPage} {
+		if page := get(path, false); !strings.Contains(page, ">Read one<") || !strings.Contains(page, ">Unread one<") {
+			t.Errorf("%s, showing read articles: not both", path)
+		}
+		if page := get(path, true); strings.Contains(page, ">Read one<") || !strings.Contains(page, ">Unread one<") {
+			t.Errorf("%s, hiding read articles: the read one shows, or the unread one doesn't", path)
+		}
+	}
+	if page := get("/favourites", true); !strings.Contains(page, ">Read one<") {
+		t.Error("Favourites left out a read favourite")
+	}
+	if _, err := st.markRead(2); err != nil {
+		t.Fatal(err)
+	}
+	if page := get("/", true); !strings.Contains(page, `<p class="empty">No unread articles.</p>`) {
+		t.Error("all read and hidden: not \"No unread articles.\"")
+	}
+	if page := get("/settings", true); !strings.Contains(page, `class="seg on" name="read" value="hide"`) {
+		t.Error("Settings doesn't show Hide as chosen")
+	}
+	post := func(value string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/settings/read", strings.NewReader("read="+value))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	if c := post("hide").Result().Cookies(); len(c) != 1 || c[0].Name != "read" || c[0].Value != "hide" || c[0].MaxAge <= 0 {
+		t.Errorf("Hide set %+v", c)
+	}
+	if c := post("show").Result().Cookies(); len(c) != 1 || c[0].Name != "read" || c[0].MaxAge >= 0 {
+		t.Errorf("Show set %+v; want the cookie forgotten", c)
+	}
+	if rec := post("maybe"); rec.Code != http.StatusBadRequest {
+		t.Errorf("read=maybe: %d, want 400", rec.Code)
+	}
+}
+
+// TestFavourites checks the hearts: one on a card brings the page back at that card; the heart chip, there on every
+// page, filled on Favourites; a favourite outlives the 30 days; and taking it out again.
+func TestFavourites(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	st.addItems(fid, []newItem{{GUID: "old", Title: "Old", Link: "https://example.com/old", Published: 1000},
+		{GUID: "new", Title: "New", Link: "https://example.com/new", Published: 2000}})
+	cards, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10)
+	old := cards[1].ID
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	post := func(on string, back string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/favourites/%d", old),
+			strings.NewReader(url.Values{"on": {on}, "back": {back}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	if page := get("/news"); !strings.Contains(page, `<a class="chip heart" href="/favourites"`) ||
+		!strings.Contains(page, fmt.Sprintf(`formaction="/favourites/%d" name="on" value="1"`, old)) {
+		t.Fatal("before: no heart chip, or no heart on the card")
+	}
+	if rec := post("1", "/news?before=5-5"); rec.Code != http.StatusSeeOther ||
+		rec.Header().Get("Location") != fmt.Sprintf("/news?before=5-5#c%d", old) {
+		t.Fatalf("adding it: %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+	page := get("/favourites")
+	if !strings.Contains(page, ">Old<") || strings.Contains(page, ">New<") || !strings.Contains(page, "› Favourites</title>") ||
+		!strings.Contains(page, `<a class="chip heart on" aria-current="page" href="/favourites"`) ||
+		strings.Contains(page, `class="chip on"`) || !strings.Contains(page, `class="fav on"`) {
+		t.Error("the Favourites page doesn't list just the favourite, with its chip chosen and a filled heart")
+	}
+	if err := st.prune(3000); err != nil { // both are past the 30 days
+		t.Fatal(err)
+	}
+	if cards, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10); len(cards) != 1 || cards[0].ID != old {
+		t.Errorf("after pruning: %+v, want only the favourite", cards)
+	}
+	if rec := post("0", "/favourites"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("taking it out: %d", rec.Code)
+	}
+	if page := get("/favourites"); strings.Contains(page, ">Old<") || !strings.Contains(page, `class="chip heart on"`) {
+		t.Error("taken out, it's still a favourite, or the chip went")
+	}
+	if rec := post("2", "/"); rec.Code != http.StatusBadRequest {
+		t.Errorf("on=2: %d, want 400", rec.Code)
+	}
+}
+
+// TestImportErrors checks that an import without a file, or with one over 4 MB, says so on the Feeds page, in red,
+// as a file that isn't OPML does.
+func TestImportErrors(t *testing.T) {
+	st := newTestStore(t)
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	post := func(body, contentType string) string {
+		r := httptest.NewRequest(http.MethodPost, "/feeds/import", strings.NewReader(body))
+		if contentType != "" {
+			r.Header.Set("Content-Type", contentType)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Body.String()
+	}
+	if page := post("", ""); !strings.Contains(page, `class="note err" role="alert">Choose an OPML file to import.`) {
+		t.Error("no file: no note")
+	}
+	big := "--b\r\nContent-Disposition: form-data; name=\"opml\"; filename=\"big.opml\"\r\n\r\n" +
+		strings.Repeat("x", 4<<20) + "\r\n--b--\r\n"
+	if page := post(big, "multipart/form-data; boundary=b"); !strings.Contains(page, `role="alert">That file is too large`) {
+		t.Error("a file over 4 MB: no note")
+	}
+}
+
+// TestEmptyLaterPage checks that a later page whose articles were all read (and hidden), or pruned, since its link
+// was made goes to the first page, rather than showing nothing with "61–60 of 60".
+func TestEmptyLaterPage(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	items := make([]newItem, pageSize+1)
+	for i := range items {
+		items[i] = newItem{GUID: fmt.Sprint(i), Title: "Article", Link: fmt.Sprintf("https://example.com/%d", i),
+			Published: int64(i + 1)}
+	}
+	if _, err := st.addItems(fid, items); err != nil {
+		t.Fatal(err)
+	}
+	h := newWeb(st, nil, nil).routes()
+	pub, id, err := st.cursorAt(scope{}, pageSize-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := fmt.Sprintf("/news?before=%d-%d", pub, id)
+	for _, how := range []string{"read and hidden", "pruned", "all pruned"} {
+		switch how {
+		case "read and hidden":
+			if _, err := st.db.Exec(`UPDATE items SET read = 1 WHERE published < ?`, pub); err != nil {
+				t.Fatal(err)
+			}
+		case "pruned":
+			err = st.prune(pub)
+		case "all pruned":
+			err = st.prune(math.MaxInt64)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, later, nil)
+		if how == "read and hidden" {
+			r.AddCookie(&http.Cookie{Name: "read", Value: "hide"})
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/news" {
+			t.Errorf("%s: %d to %q; want /news", how, rec.Code, rec.Header().Get("Location"))
+		}
 	}
 }

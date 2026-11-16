@@ -3,22 +3,22 @@
 <h1>{{template "trail" .}}<span class="title">{{.Title}}</span>{{with .Unread}}<span class="count">{{num .}}</span>{{end}}</h1>
 <div class="actions">
 <form method="post" action="/refresh"><input type="hidden" name="back" value="{{.Path}}"><button class="icon" title="Refresh" aria-label="Refresh">{{template "i-refresh"}}</button></form>
-{{if .MarkAll}}<form method="post" action="/read-all"><input type="hidden" name="back" value="{{.Path}}"><input type="hidden" name="folder" value="{{.Folder}}"><input type="hidden" name="feed" value="{{.Feed}}"><input type="hidden" name="max" value="{{.MaxID}}"><button class="icon primary" title="Mark all read" aria-label="Mark all read">{{template "i-done-all"}}</button></form>{{end}}
-<a class="icon wide" href="/feeds" title="Feeds" aria-label="Feeds">{{template "i-feeds"}}</a>
 <a class="icon" href="/settings" title="Settings" aria-label="Settings">{{template "i-settings"}}</a>
 </div>
 <nav class="chips">
-<a class="chip{{if eq .Folder 0}} on{{end}}"{{if eq .Folder 0}} aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/">All{{with .Total}}<span>{{num .}}</span>{{end}}</a>
+<a class="chip heart{{if .Favourites}} on{{end}}"{{if .Favourites}} aria-current="page"{{end}} href="/favourites" title="Favourites" aria-label="Favourites">{{if .Favourites}}{{template "i-heart-on"}}{{else}}{{template "i-heart"}}{{end}}</a>
+<a class="chip{{if and (eq .Folder 0) (not .Favourites)}} on{{end}}"{{if and (eq .Folder 0) (not .Favourites)}} aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/">All{{with .Total}}<span>{{num .}}</span>{{end}}</a>
 {{range .Folders}}<a class="chip{{if eq .ID $.Folder}} on{{end}}"{{if eq .ID $.Folder}} aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}">{{.Name}}{{with .Unread}}<span>{{num .}}</span>{{end}}</a>
 {{end}}</nav>
 </div></header>
 <main class="grid">
-{{range .Cards}}<article class="card{{if .Read}} read{{end}}">
+{{range .Cards}}<article id="c{{.ID}}" class="card{{if .Read}} read{{end}}">
 {{if .Image}}<img src="{{.Image}}" alt="" loading="lazy" decoding="async">{{end}}
-<div class="text"><h2><a class="open" href="/read/{{.ID}}">{{.Title}}</a></h2><p class="meta"><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
+<div class="text"><h2><a class="open" href="/read/{{.ID}}">{{.Title}}</a></h2><p class="meta"><button class="fav{{if .Favourite}} on{{end}}" form="fav" formaction="/favourites/{{.ID}}" name="on" value="{{if .Favourite}}0{{else}}1{{end}}" aria-label="Favourite {{.Title}}" aria-pressed="{{.Favourite}}" title="{{if .Favourite}}Remove from Favourites{{else}}Add to Favourites{{end}}"></button><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
 </article>
-{{else}}<p class="empty">No articles.</p>
+{{else}}<p class="empty">{{if .HideRead}}No unread articles.{{else}}No articles.{{end}}</p>
 {{end}}</main>
+<form id="fav" method="post" hidden><input type="hidden" name="back" value="{{.Here}}"></form>
 {{if or .Newer .Older}}<nav class="pager" aria-label="Pages">
 {{with .Newer}}<a class="icon" href="{{.}}" title="Newer" aria-label="Newer">{{template "i-prev"}}</a>{{else}}<span class="icon off"></span>{{end}}
 <span class="meta">{{num .From}}–{{num .To}} of {{num .Count}}</span>

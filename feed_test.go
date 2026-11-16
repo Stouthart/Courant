@@ -16,9 +16,11 @@ func TestFeedPaths(t *testing.T) {
 		{ID: 11, FolderID: 1, Title: "Synthtopia!"}, // same name: numbered, in A-to-Z order
 		{ID: 12, FolderID: 2, Title: "Synthtopia"},  // same name in another folder: no number
 		{ID: 13, FolderID: 0, Title: "Loose Feed"},
+		{ID: 14, FolderID: 1, Title: "B-Side"}, // A to Z in any capitals, not by id: "b side" comes first
+		{ID: 15, FolderID: 1, Title: "b side"},
 	})
 	for id, want := range map[int64]string{10: "/music/synthtopia", 11: "/music/synthtopia-2",
-		12: "/all-2/synthtopia", 13: "/all/loose-feed"} {
+		12: "/all-2/synthtopia", 13: "/all/loose-feed", 14: "/music/b-side-2", 15: "/music/b-side"} {
 		if got := paths[id].Path; got != want {
 			t.Errorf("feed %d: %q, want %q", id, got, want)
 		}
@@ -67,7 +69,7 @@ func TestFeedPage(t *testing.T) {
 	if err := st.markAllRead(scope{folder: music.Int64, feed: synth}, maxID); err != nil {
 		t.Fatal(err)
 	}
-	if _, n, _ := st.counts(scope{feed: other}); n != 1 {
+	if _, n := pageCounts(t, st, scope{feed: other}); n != 1 {
 		t.Errorf("Mark all read on one feed touched another: %d unread left there, want 1", n)
 	}
 }

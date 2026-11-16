@@ -4,19 +4,23 @@
 </div></header>
 <main class="list">
 <section class="section">
+<div class="head"><h2>Feeds</h2>{{with .Totals}}{{with .Failing}}<span class="err">{{.}} failing</span>{{end}}<span class="meta">{{num .Feeds}} {{if eq .Feeds 1}}feed{{else}}feeds{{end}} · {{num .Unread}} unread</span>{{end}}</div>
+<p class="meta wide">Add, move and check your feeds, and import or export them as OPML.</p>
+<a class="pill wide" href="/feeds">Manage feeds</a>
+</section>
+<section class="section">
+<h2 id="read">Read articles</h2>
+<form class="segs" method="post" action="/settings/read" role="group" aria-labelledby="read">
+<button class="seg{{if not .HideRead}} on{{end}}" name="read" value="show" aria-pressed="{{not .HideRead}}">Show</button>
+<button class="seg{{if .HideRead}} on{{end}}" name="read" value="hide" aria-pressed="{{.HideRead}}">Hide</button>
+</form>
+</section>
+<section class="section">
 <h2 id="appearance">Appearance</h2>
 <form class="segs" method="post" action="/settings/theme" role="group" aria-labelledby="appearance">
 <button class="seg{{if eq .Theme ""}} on{{end}}" name="theme" value="system" aria-pressed="{{eq .Theme ""}}">System</button>
 <button class="seg{{if eq .Theme "light"}} on{{end}}" name="theme" value="light" aria-pressed="{{eq .Theme "light"}}">Light</button>
 <button class="seg{{if eq .Theme "dark"}} on{{end}}" name="theme" value="dark" aria-pressed="{{eq .Theme "dark"}}">Dark</button>
-</form>
-</section>
-<section class="section">
-<h2 id="markall">Mark all read</h2>
-<p class="meta">A button in the header that marks every unread article in the folder or feed you're viewing as read. This device only.</p>
-<form class="segs" method="post" action="/settings/markall" role="group" aria-labelledby="markall">
-<button class="seg{{if not .MarkAll}} on{{end}}" name="markall" value="off" aria-pressed="{{not .MarkAll}}">Off</button>
-<button class="seg{{if .MarkAll}} on{{end}}" name="markall" value="on" aria-pressed="{{.MarkAll}}">On</button>
 </form>
 </section>
 <p class="copyright">Courant {{version}} · Copyright © 2026 Stouthart</p>

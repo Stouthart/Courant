@@ -80,6 +80,10 @@ func TestOgImage(t *testing.T) {
 		`<meta property="og:image:width" content="1200">`:                                         "",
 		`<meta name="twitter:image" content="/images/logo.png">`:                                  "https://example.com/images/logo.png",
 		`<meta name="twitter:image" content="/t.png"><meta property="og:image" content="/o.jpg">`: "https://example.com/o.jpg",
+		// An empty or unusable one is passed over, for the next og:image or the twitter:image.
+		`<meta property="og:image" content=""><meta name="twitter:image" content="/t.png">`:              "https://example.com/t.png",
+		`<meta property="og:image" content="data:bad"><meta property="og:image" content="/o.jpg">`:       "https://example.com/o.jpg",
+		`<meta name="twitter:image" content="data:bad"><meta name="twitter:image:src" content="/t.png">`: "https://example.com/t.png",
 		`<p>No head at all</p>`: "",
 	} {
 		if got := ogImage([]byte(page), base); got != want {

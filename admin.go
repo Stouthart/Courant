@@ -27,6 +27,7 @@ var notes = map[string]string{
 	"added": "Feed added.", "exists": "You already follow that feed.", "saved": "Saved.", "checked": "Checked.",
 	"removed": "Feed removed.", "renamed": "Folder renamed.",
 	"hidden": "That folder is left out of All now.", "shown": "That folder is in All again.",
+	"marked": "Folder marked as read.",
 }
 
 func note(r *http.Request) string {
@@ -75,6 +76,10 @@ func (w *web) feedsPage(r *http.Request) (page, error) {
 		return p, err
 	}
 	if p.FolderList, err = w.st.folderList(); err != nil {
+		return p, err
+	}
+	// Mark read in a folder goes up to the newest article this page knew of: one arriving after it stays unread.
+	if p.MaxID, err = w.st.maxItemID(); err != nil {
 		return p, err
 	}
 	// Each feed's name opens its articles, at the address the article pages give it.
@@ -381,23 +386,31 @@ func (w *web) exportFeeds(rw http.ResponseWriter, r *http.Request) {
 // importFeeds adds the feeds in an uploaded OPML file; feeds already there stay as they are, and the new ones are
 // checked in the next pass, within a minute.
 func (w *web) importFeeds(rw http.ResponseWriter, r *http.Request) {
+	// What went wrong shows on the Feeds page, in red, as for anything else there.
+	refuse := func(msg string) {
+		p, err := w.feedsPage(r)
+		if err != nil {
+			w.fail(rw, err)
+			return
+		}
+		p.Err = msg
+		w.render(rw, r, "feeds", p)
+	}
 	r.Body = http.MaxBytesReader(rw, r.Body, 4<<20)
 	file, _, err := r.FormFile("opml")
 	if err != nil {
-		http.Redirect(rw, r, "/feeds#opml", http.StatusSeeOther)
+		if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+			refuse("That file is too large for OPML (over 4 MB).")
+		} else {
+			refuse("Choose an OPML file to import.")
+		}
 		return
 	}
 	defer file.Close()
 	n, err := readOPML(w.st, file)
 	w.bk.save() // also after an error: feeds added before a database error still changed the list
 	if err != nil {
-		p, perr := w.feedsPage(r)
-		if perr != nil {
-			w.fail(rw, perr)
-			return
-		}
-		p.Err = "That file isn't OPML: " + err.Error()
-		w.render(rw, r, "feeds", p)
+		refuse("That file isn't OPML: " + err.Error())
 		return
 	}
 	http.Redirect(rw, r, fmt.Sprintf("/feeds?msg=imported&n=%d#opml", n), http.StatusSeeOther)

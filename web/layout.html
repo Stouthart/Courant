@@ -11,8 +11,8 @@
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121314" media="(prefers-color-scheme: dark)">
 {{end}}<link rel="manifest" href="/static/manifest.json">
-<link rel="icon" href="/static/favicon.png" type="image/png" sizes="64x64">
-<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="icon" href="/static/favicon.png?v={{.V}}" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{.V}}">
 <link rel="stylesheet" href="/static/style.css?v={{.V}}">
 <title>Courant › {{with .Parent}}{{.}} › {{end}}{{.Title}}</title>
 </head>

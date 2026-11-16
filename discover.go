@@ -52,7 +52,7 @@ func (f *fetcher) pageImages(feedID int64, items []newItem) {
 		if ctx.Err() != nil {
 			return
 		}
-		if it.Image != "" || it.Read || n == maxPages || f.st.hasItem(feedID, it.GUID) {
+		if it.Image != "" || it.Read || n == maxPages || f.st.hasItem(feedID, it.GUID, it.Link) {
 			continue
 		}
 		n++
@@ -62,8 +62,9 @@ func (f *fetcher) pageImages(feedID int64, items []newItem) {
 	}
 }
 
-// ogImage returns a page's share image, made absolute: <meta property="og:image" content="…">, else its
-// twitter:image, which some sites offer instead.
+// ogImage returns a page's share image, made absolute: the first usable <meta property="og:image" content="…">,
+// else its first usable twitter:image, which some sites offer instead. An empty one, or one that isn't http(s),
+// is passed over.
 func ogImage(body []byte, base *url.URL) string {
 	twitter := ""
 	for _, tag := range metaTag.FindAll(body, -1) {
@@ -73,12 +74,14 @@ func ogImage(body []byte, base *url.URL) string {
 		}
 		switch strings.ToLower(cmp.Or(a["property"], a["name"])) {
 		case "og:image":
-			return resolve(base, html.UnescapeString(a["content"]))
+			if u := resolve(base, html.UnescapeString(a["content"])); u != "" {
+				return u
+			}
 		case "twitter:image", "twitter:image:src":
-			twitter = cmp.Or(twitter, a["content"])
+			twitter = cmp.Or(twitter, resolve(base, html.UnescapeString(a["content"])))
 		}
 	}
-	return resolve(base, html.UnescapeString(twitter))
+	return twitter
 }
 
 // findFeed turns a pasted address into a feed: the address itself when it is one, else the feed its page

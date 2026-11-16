@@ -29,7 +29,7 @@ const (
 	minInterval = 15 * time.Minute // a busy feed is checked at most this often
 	maxInterval = 6 * time.Hour    // a quiet feed at least this often
 	maxBackoff  = 24 * time.Hour   // a failing feed at least this often
-	keepFor     = 60 * 24 * time.Hour
+	keepFor     = 30 * 24 * time.Hour
 	firstRead   = 7 * 24 * time.Hour // on a new feed's first check, older items arrive read
 	workers     = 4
 	maxBody     = 16 << 20

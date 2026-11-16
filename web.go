@@ -31,35 +31,37 @@ const (
 )
 
 type web struct {
-	st      *store
-	f       *fetcher
-	bk      *backups
-	tpl     *template.Template
-	static  http.Handler
-	cssHash string // style.css's hash, in its address, so a new build's CSS isn't served from the cache
+	st        *store
+	f         *fetcher
+	bk        *backups
+	tpl       *template.Template
+	static    http.Handler
+	assetHash string // all static files' hash, in their addresses, so a new build's stylesheet or icon isn't cached
 }
 
 // page is what every template gets.
 type page struct {
-	Title   string
-	Parent  string // the page above this one in the breadcrumb, such as Feeds above a feed; "" for none
-	V       string
-	Theme   string // "light" or "dark" from the device's cookie; "" follows the device
-	MarkAll bool   // the device shows Mark all read, a choice in Settings; off unless chosen
-	Path    string // where Refresh and Mark all read come back to
-	Folder  int64
-	Feed    int64 // the one feed shown, or 0
-	Folders []folder
-	Total   int
-	Unread  int
-	Count   int // the scope's articles, read or not
-	Cards   []card
-	From    int // the cards' place in the list: From–To of Count
-	To      int
-	Newer   string // the page before, "" on the first
-	Older   string // the page after, "" on the last
-	MaxID   int64
-	Feeds   []feedRow
+	Title      string
+	Parent     string // the page above this one in the breadcrumb, such as Feeds above a feed; "" for none
+	V          string
+	Theme      string // "light" or "dark" from the device's cookie; "" follows the device
+	Path       string // where Refresh comes back to
+	Folder     int64
+	Feed       int64  // the one feed shown, or 0
+	Favourites bool   // the Favourites page
+	HideRead   bool   // the device hides read articles (Settings), and this page leaves them out
+	Here       string // this page's address, with its cursor, for the hearts on its cards to come back to
+	Folders    []folder
+	Total      int
+	Unread     int
+	Count      int // the scope's articles, read or not
+	Cards      []card
+	From       int // the cards' place in the list: From–To of Count
+	To         int
+	Newer      string // the page before, "" on the first
+	Older      string // the page after, "" on the last
+	MaxID      int64
+	Feeds      []feedRow
 	// The feeds pages.
 	FolderList []folderRow
 	Edit       feedRow  // the feed an edit page shows
@@ -71,6 +73,7 @@ type page struct {
 	Groups     []group  // the feeds page's folders with their feeds
 	Open       string   // the group to show open, from ?open=
 	Back       string   // where an edit page's back arrow goes
+	Totals     totals   // the Settings page's Feeds card
 }
 
 func newWeb(st *store, f *fetcher, bk *backups) *web {
@@ -82,23 +85,31 @@ func newWeb(st *store, f *fetcher, bk *backups) *web {
 	if err != nil {
 		panic(err)
 	}
-	css, err := fs.ReadFile(static, "style.css")
-	if err != nil {
+	h := fnv.New32a()
+	if err := fs.WalkDir(static, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(static, path)
+		h.Write([]byte(path))
+		h.Write(b)
+		return err
+	}); err != nil {
 		panic(err)
 	}
-	h := fnv.New32a()
-	h.Write(css)
 	return &web{st: st, f: f, bk: bk, tpl: tpl, static: http.FileServerFS(static),
-		cssHash: fmt.Sprintf("%08x", h.Sum32())}
+		assetHash: fmt.Sprintf("%08x", h.Sum32())}
 }
 
 func (w *web) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", w.index)
+	mux.HandleFunc("GET /favourites", w.index)
 	mux.HandleFunc("GET /{slug}", w.index)        // a folder; the fixed paths below are more specific and win
 	mux.HandleFunc("GET /{slug}/{feed}", w.index) // one feed of a folder, or of /all for a feed in none
 	mux.HandleFunc("GET /read/{id}", w.read)
 	mux.HandleFunc("POST /read-all", w.readAll)
+	mux.HandleFunc("POST /favourites/{id}", w.favourite)
 	mux.HandleFunc("POST /refresh", w.refresh)
 	mux.HandleFunc("GET /feeds", w.feeds)
 	mux.HandleFunc("GET /feeds.opml", w.exportFeeds)
@@ -112,11 +123,12 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("POST /folders/{id}/all", w.folderInAll)
 	mux.HandleFunc("GET /settings", w.settings)
 	mux.HandleFunc("POST /settings/theme", w.setTheme)
-	mux.HandleFunc("POST /settings/markall", w.setMarkAll)
+	mux.HandleFunc("POST /settings/read", w.setRead)
 	// One level of files: /static/{file} is more specific than /{slug}/{feed}, where a /static/ prefix would clash.
 	mux.Handle("GET /static/{file}", http.StripPrefix("/static", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		// The stylesheet's address carries its hash, so a browser may keep it for good; icons and the manifest a day.
-		if r.URL.Path == "/style.css" && r.URL.Query().Get("v") == w.cssHash {
+		// An address carrying the static files' hash may be kept for good: the next build's has another. The
+		// manifest and the icons it names have none, so a browser keeps them a day.
+		if r.URL.Query().Get("v") == w.assetHash {
 			rw.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			rw.Header().Set("Cache-Control", "public, max-age=86400")
@@ -152,21 +164,20 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	p := page{Title: "All", Path: "/"}
+	var names []feedName
 	var err error
-	if p.Folders, p.Total, err = w.st.folders(); err != nil {
+	if p.Folders, names, p.Total, err = w.st.folders(); err != nil {
 		w.fail(rw, err)
 		return
 	}
 	withSlugs(p.Folders)
-	names, err := w.st.feedNames()
-	if err != nil {
-		w.fail(rw, err)
-		return
-	}
 	paths := feedPaths(p.Folders, names)
+	p.Here = r.URL.RequestURI()
 
 	var sc scope
-	if s := r.PathValue("slug"); s != "" {
+	if r.URL.Path == "/favourites" {
+		sc.favourites, p.Favourites, p.Title, p.Path = true, true, "Favourites", "/favourites"
+	} else if s := r.PathValue("slug"); s != "" {
 		want, feedSlug := slug(s), r.PathValue("feed")
 		found := want == "all" && feedSlug != "" // /all only holds the feeds in no folder
 		for _, fo := range p.Folders {
@@ -200,12 +211,21 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if p.Count, p.Unread, err = w.st.counts(sc); err != nil {
+	// A device that hides read articles has them left out of every page but Favourites, where nearly all are read.
+	sc.unread = !sc.favourites && hideRead(r)
+	p.HideRead = sc.unread
+	if p.Count, p.Unread, err = w.st.counts(sc, p.Folders, names); err != nil {
 		w.fail(rw, err)
 		return
 	}
 	if p.Cards, err = w.st.articles(sc, pub, id, pageSize+1); err != nil {
 		w.fail(rw, err)
+		return
+	}
+	// A later page left empty, as its articles were read (and hidden) or pruned meanwhile: the first page instead,
+	// rather than nothing and "61–60 of 60".
+	if len(p.Cards) == 0 && pub != math.MaxInt64 {
+		http.Redirect(rw, r, p.Path, http.StatusFound)
 		return
 	}
 	for i := range p.Cards {
@@ -237,11 +257,23 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if p.MaxID, err = w.st.maxItemID(); err != nil {
+	w.render(rw, r, "index", p)
+}
+
+// favourite makes an article one of the favourites (on=1) or takes it out (on=0), then shows the page it was on, at
+// its card.
+func (w *web) favourite(rw http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	on := r.FormValue("on")
+	if !ok || on != "0" && on != "1" {
+		http.Error(rw, "Bad form.", http.StatusBadRequest)
+		return
+	}
+	if err := w.st.setFavourite(id, on == "1"); err != nil {
 		w.fail(rw, err)
 		return
 	}
-	w.render(rw, r, "index", p)
+	http.Redirect(rw, r, fmt.Sprintf("%s#c%d", back(r), id), http.StatusSeeOther)
 }
 
 // read marks an item read and sends the browser on to the article.
@@ -271,7 +303,7 @@ func (w *web) readAll(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
 	}
-	if err := w.st.markAllRead(scope{fid, feed}, maxID); err != nil {
+	if err := w.st.markAllRead(scope{folder: fid, feed: feed}, maxID); err != nil {
 		w.fail(rw, err)
 		return
 	}
@@ -286,8 +318,20 @@ func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, back(r), http.StatusSeeOther)
 }
 
+// totals are what the Settings page's Feeds card counts, which no other page adds up: every feed, every unread
+// article (All leaves out the folders kept out of it), and the failing feeds.
+type totals struct{ Feeds, Unread, Failing int }
+
+// settings is the Settings page: the way to Feeds (from two columns up, as on a phone there's none), with the
+// totals, and Appearance.
 func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
-	w.render(rw, r, "settings", page{Title: "Settings", Path: "/settings"})
+	p := page{Title: "Settings", Path: "/settings", HideRead: hideRead(r)}
+	var err error
+	if p.Totals, err = w.st.feedTotals(); err != nil {
+		w.fail(rw, err)
+		return
+	}
+	w.render(rw, r, "settings", p)
 }
 
 // setTheme saves Appearance, so each device keeps its own choice; System forgets it.
@@ -304,18 +348,24 @@ func (w *web) setTheme(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, "/settings", http.StatusSeeOther)
 }
 
-// setMarkAll saves whether this device shows Mark all read; Off, the default, forgets it.
-func (w *web) setMarkAll(rw http.ResponseWriter, r *http.Request) {
-	switch r.FormValue("markall") {
-	case "on":
-		setChoice(rw, r, "markall", "on")
-	case "off":
-		setChoice(rw, r, "markall", "")
+// setRead saves Read articles, so each device keeps its own choice; Show, the default, forgets it.
+func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
+	switch r.FormValue("read") {
+	case "hide":
+		setChoice(rw, r, "read", "hide")
+	case "show":
+		setChoice(rw, r, "read", "")
 	default:
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
 	}
 	http.Redirect(rw, r, "/settings", http.StatusSeeOther)
+}
+
+// hideRead is the device's Read articles choice: true to leave the read ones out of the article pages.
+func hideRead(r *http.Request) bool {
+	c, err := r.Cookie("read")
+	return err == nil && c.Value == "hide"
 }
 
 // setChoice keeps a device's setting in a cookie for ten years; an empty value forgets it.
@@ -338,7 +388,7 @@ func theme(r *http.Request) string {
 
 // reserved are the first path segments Courant uses itself, so no folder gets one as its address.
 var reserved = map[string]bool{
-	"all": true, "feeds": true, "folders": true, "read": true, "read-all": true, "refresh": true, "settings": true,
+	"all": true, "favourites": true, "feeds": true, "folders": true, "read": true, "read-all": true, "refresh": true, "settings": true,
 	"static": true,
 }
 
@@ -388,13 +438,18 @@ func feedPaths(fs []folder, names []feedName) map[int64]feedAddr {
 	for _, f := range fs {
 		folderSlug[f.ID] = f.Slug
 	}
-	names = slices.Clone(names)
-	slices.SortFunc(names, func(a, b feedName) int {
-		return cmp.Or(cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(a.ID, b.ID))
-	})
+	type keyed struct {
+		feedName
+		key string // its title in lower case, made once rather than at every comparison
+	}
+	sorted := make([]keyed, len(names))
+	for i, n := range names {
+		sorted[i] = keyed{n, strings.ToLower(n.Title)}
+	}
+	slices.SortFunc(sorted, func(a, b keyed) int { return cmp.Or(cmp.Compare(a.key, b.key), cmp.Compare(a.ID, b.ID)) })
 	taken := map[int64]map[string]bool{}
 	paths := make(map[int64]feedAddr, len(names))
-	for _, n := range names {
+	for _, n := range sorted {
 		if taken[n.FolderID] == nil {
 			taken[n.FolderID] = map[string]bool{}
 		}
@@ -426,10 +481,7 @@ func back(r *http.Request) string {
 }
 
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, p page) {
-	p.V, p.Theme = w.cssHash, theme(r)
-	if c, err := r.Cookie("markall"); err == nil && c.Value == "on" {
-		p.MarkAll = true
-	}
+	p.V, p.Theme = w.assetHash, theme(r)
 	var buf bytes.Buffer
 	if err := w.tpl.ExecuteTemplate(&buf, name, p); err != nil {
 		w.fail(rw, err)

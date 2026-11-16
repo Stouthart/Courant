@@ -144,14 +144,14 @@ func TestPaging(t *testing.T) {
 	if err := st.markAllRead(scope{}, 3); err != nil {
 		t.Fatal(err)
 	}
-	if _, total, _ := st.folders(); total != 7 {
+	if _, _, total, _ := st.folders(); total != 7 {
 		t.Errorf("Mark all read up to id 3 left %d unread, want 7", total)
 	}
 	maxID, _ := st.maxItemID()
 	if err := st.markAllRead(scope{}, maxID); err != nil {
 		t.Fatal(err)
 	}
-	if _, total, _ := st.folders(); total != 0 {
+	if _, _, total, _ := st.folders(); total != 0 {
 		t.Errorf("after Mark all read, %d unread", total)
 	}
 }
@@ -218,6 +218,9 @@ func TestOPMLRoundTrip(t *testing.T) {
 	if fs, _ := c.feedList(0); len(fs) != 1 || fs[0].Site != "" {
 		t.Errorf("imported feeds = %+v; want one, without the javascript: site", fs)
 	}
+	if _, err := readOPML(c, strings.NewReader(`<rss><channel><title>Not OPML</title></channel></rss>`)); err == nil {
+		t.Error("a feed's XML was taken as an OPML file without feeds")
+	}
 }
 
 // TestBackups checks that a backup is skipped when nothing changed, that backups a few milliseconds apart don't
@@ -261,7 +264,7 @@ func TestReadStaysListed(t *testing.T) {
 	if len(cards) != 2 || cards[0].Read || !cards[1].Read {
 		t.Errorf("after opening the older one: %+v", cards)
 	}
-	if all, unread, _ := st.counts(scope{}); all != 2 || unread != 1 {
+	if all, unread := pageCounts(t, st, scope{}); all != 2 || unread != 1 {
 		t.Errorf("counts = %d, %d unread, want 2, 1", all, unread)
 	}
 }
@@ -287,20 +290,20 @@ func TestInAll(t *testing.T) {
 	if cards, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10); len(cards) != 1 || cards[0].Title != "N" {
 		t.Errorf("All shows %+v, want News's article only", cards)
 	}
-	if all, unread, _ := st.counts(scope{}); all != 1 || unread != 1 {
+	if all, unread := pageCounts(t, st, scope{}); all != 1 || unread != 1 {
 		t.Errorf("All counts %d, %d unread; want 1, 1", all, unread)
 	}
-	if _, total, _ := st.folders(); total != 1 {
+	if _, _, total, _ := st.folders(); total != 1 {
 		t.Errorf("the All chip counts %d, want 1", total)
 	}
-	if all, _, _ := st.counts(scope{folder: music.Int64}); all != 1 {
+	if all, _ := pageCounts(t, st, scope{folder: music.Int64}); all != 1 {
 		t.Errorf("Music's own page has %d articles, want 1", all)
 	}
 	maxID, _ := st.maxItemID()
 	if err := st.markAllRead(scope{}, maxID); err != nil {
 		t.Fatal(err)
 	}
-	if _, unread, _ := st.counts(scope{folder: music.Int64}); unread != 1 {
+	if _, unread := pageCounts(t, st, scope{folder: music.Int64}); unread != 1 {
 		t.Error("Mark all read on All marked Music's article too")
 	}
 
@@ -319,8 +322,9 @@ func TestMigrateInAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := strings.Replace(schema, "UNIQUE,\n  in_all INTEGER NOT NULL DEFAULT 1 -- 0: its articles are left out of All", "UNIQUE", 1)
-	if before == schema {
-		t.Fatal("the schema's in_all line changed; update this test")
+	before = strings.Replace(before, favouriteLine, "", 1)
+	if strings.Contains(before, "in_all") || strings.Contains(before, "favourite_at") {
+		t.Fatal("the schema's in_all or favourite_at line changed; update this test")
 	}
 	if _, err := old.Exec(before + `INSERT INTO folders (name) VALUES ('Music');
 		INSERT INTO feeds (folder_id, title, url) VALUES (1, 'Synthtopia', 'https://example.com/feed')`); err != nil {
@@ -334,6 +338,57 @@ func TestMigrateInAll(t *testing.T) {
 	defer st.close()
 	if fs, err := st.folderList(); err != nil || len(fs) != 1 || !fs[0].InAll {
 		t.Errorf("after the upgrade: %+v, %v", fs, err)
+	}
+	if _, err := st.articles(scope{favourites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil {
+		t.Errorf("after the upgrade, items have no favourite_at: %v", err)
+	}
+}
+
+// favouriteLine is the schema's favourite_at column, which the upgrade tests take out or put back as saved_at.
+const favouriteLine = "  favourite_at INTEGER NOT NULL DEFAULT 0, -- unix time it was made a favourite; 0 for not\n"
+
+// TestMigrateFavourites opens a database from when the favourites were called Read later: saved_at becomes
+// favourite_at with what it held, and its index items_saved becomes items_favourite.
+func TestMigrateFavourites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := strings.Replace(schema, favouriteLine, "  saved_at     INTEGER NOT NULL DEFAULT 0,\n", 1)
+	if !strings.Contains(before, "saved_at") {
+		t.Fatal("the schema's favourite_at line changed; update this test")
+	}
+	if _, err := old.Exec(before + `CREATE INDEX items_saved ON items (saved_at) WHERE saved_at > 0;
+		INSERT INTO feeds (title, url) VALUES ('Synthtopia', 'https://example.com/feed');
+		INSERT INTO items (feed_id, guid, title, link, summary, image, published, saved_at)
+		VALUES (1, 'a', 'Kept', 'https://example.com/a', '', '', 1000, 123),
+		       (1, 'b', 'Not', 'https://example.com/b', '', '', 2000, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.close()
+	var cols, idx string
+	if err := st.db.QueryRow(`SELECT
+		(SELECT group_concat(name) FROM pragma_table_info('items') WHERE name IN ('saved_at', 'favourite_at')),
+		(SELECT group_concat(name) FROM sqlite_master WHERE name IN ('items_saved', 'items_favourite'))`).
+		Scan(&cols, &idx); err != nil {
+		t.Fatal(err)
+	}
+	if cols != "favourite_at" || idx != "items_favourite" {
+		t.Errorf("after the upgrade: columns %q, indexes %q; want favourite_at, items_favourite", cols, idx)
+	}
+	var at int64
+	if err := st.db.QueryRow(`SELECT favourite_at FROM items WHERE guid = 'a'`).Scan(&at); err != nil || at != 123 {
+		t.Errorf("the saved article's time: %d, %v; want 123", at, err)
+	}
+	if cards, err := st.articles(scope{favourites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil ||
+		len(cards) != 1 || cards[0].Title != "Kept" || !cards[0].Favourite {
+		t.Errorf("the favourites after the upgrade: %+v, %v; want Kept", cards, err)
 	}
 }
 
@@ -371,5 +426,560 @@ func TestFolderGoesWithLastFeed(t *testing.T) {
 	defer st.close()
 	if ok, _ := st.folderExists(empty.Int64); ok {
 		t.Error("a folder left empty earlier is still there after opening")
+	}
+}
+
+// TestDuplicateLinks checks a feed that gives one article several guids (BBC's …#2, …#8): one card, with the newest
+// title, keeping its read state.
+func TestDuplicateLinks(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	link := "https://example.com/a?at_medium=RSS"
+	n, err := st.addItems(fid, []newItem{
+		{GUID: "a#2", Title: "Old", Link: link, Published: 1000},
+		{GUID: "a#8", Title: "Old", Link: link, Published: 1000}, // twice in one fetch
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("the first fetch added %d, %v; want 1", n, err)
+	}
+	cards, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10)
+	if _, err := st.markRead(cards[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.addItems(fid, []newItem{{GUID: "a#5", Title: "New", Link: link, Published: 1000}}); err != nil || n != 0 {
+		t.Fatalf("seen again under another guid: added %d, %v", n, err)
+	}
+	if cards, _ = st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10); len(cards) != 1 || cards[0].Title != "New" ||
+		!cards[0].Read {
+		t.Errorf("after the new guid: %+v, want one read card titled New", cards)
+	}
+	if !st.hasItem(fid, "a#9", link) {
+		t.Error("hasItem misses an article stored under another guid")
+	}
+}
+
+// TestMigrateDuplicates opens a database holding copies stored before one link meant one article: the oldest stays,
+// read if any copy was.
+func TestMigrateDuplicates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "courant.db")
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	if _, err := st.db.Exec(`DROP INDEX items_feed_link`); err != nil { // as a database made before it
+		t.Fatal(err)
+	}
+	for i, guid := range []string{"a#1", "a#2", "a#3"} {
+		if _, err := st.db.Exec(`INSERT INTO items (feed_id, guid, title, link, summary, image, published, read,
+			favourite_at) VALUES (?, ?, 'T', 'https://example.com/a', '', '', 1000, ?, ?)`, fid, guid, i == 1, i*100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.close()
+	if st, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.close()
+	var n, read int
+	var guid string
+	if err := st.db.QueryRow(`SELECT COUNT(*), MAX(read), MIN(guid) FROM items`).Scan(&n, &read, &guid); err != nil ||
+		n != 1 || read != 1 || guid != "a#1" {
+		t.Errorf("after opening: %d items, read %d, guid %s, %v; want 1, 1, a#1", n, read, guid, err)
+	}
+	// The copy that stays (a#1) keeps the favourite one of the others was (a#3 at 200), so the 30 days pass it by.
+	var at int64
+	if err := st.db.QueryRow(`SELECT favourite_at FROM items`).Scan(&at); err != nil || at != 200 {
+		t.Errorf("the favourite of a copy that went: %d, %v; want 200", at, err)
+	}
+	if err := st.prune(2000); err != nil {
+		t.Fatal(err)
+	}
+	if cards, err := st.articles(scope{favourites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil || len(cards) != 1 {
+		t.Errorf("after pruning, the favourites are %+v, %v; want the one", cards, err)
+	}
+}
+
+// pageCounts counts a scope as its article page does: folders, then counts.
+func pageCounts(t *testing.T, st *store, sc scope) (all, unread int) {
+	t.Helper()
+	fs, ns, _, err := st.folders()
+	if err == nil {
+		all, unread, err = st.counts(sc, fs, ns)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all, unread
+}
+
+// TestScopes checks every kind of page against plain SQL over the same items: the feeds' own counts, the counts
+// summed from them, the chips, the articles in their order, and where a page sits; first as the items arrive, then
+// after each kind of change. News is left out of All; one feed has no folder; some articles are read, some
+// favourites, one is both.
+func TestScopes(t *testing.T) {
+	st := newTestStore(t)
+	music, news := mustFolder(t, st, "Music"), mustFolder(t, st, "News")
+	if err := st.setInAll(news.Int64, false); err != nil {
+		t.Fatal(err)
+	}
+	m1, m2 := mustFeed(t, st, music, "https://example.com/m1"), mustFeed(t, st, music, "https://example.com/m2")
+	n1, loose := mustFeed(t, st, news, "https://example.com/n1"), mustFeed(t, st, sql.NullInt64{}, "https://example.com/x")
+	gone := mustFeed(t, st, news, "https://example.com/gone") // removed at the end
+	add := func(k int, fid int64, read bool, title string) {
+		link := fmt.Sprintf("https://example.com/a%d", k)
+		// Some share a published time, so the order falls back on the id, as the cursor does.
+		item := newItem{GUID: link, Title: title, Link: link, Published: int64(1000 + k/2*10), Read: read}
+		if _, err := st.addItems(fid, []newItem{item}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k, fid := range []int64{m1, m1, m1, m2, n1, n1, loose, m2, n1, m1, loose, m1, gone, gone} {
+		add(k, fid, k%3 == 0, "first")
+	}
+	if _, err := st.db.Exec(`UPDATE items SET favourite_at = 1 WHERE id % 4 = 1`); err != nil {
+		t.Fatal(err)
+	}
+	inAll := `(SELECT COALESCE(fe.folder_id, 0) <> ? FROM feeds fe WHERE fe.id = feed_id)`
+	scopes := []struct {
+		name  string
+		sc    scope
+		where string
+		args  []any
+	}{
+		{"All", scope{}, inAll, []any{news.Int64}},
+		{"Music", scope{folder: music.Int64}, `feed_id IN (?, ?)`, []any{m1, m2}},
+		{"News", scope{folder: news.Int64}, `feed_id IN (?, ?)`, []any{n1, gone}},
+		{"a feed", scope{folder: music.Int64, feed: m2}, `feed_id = ?`, []any{m2}},
+		{"no folder", scope{feed: loose}, `feed_id = ?`, []any{loose}},
+		{"Favourites", scope{favourites: true}, `favourite_at > 0`, nil},
+		// A device that hides read articles: the same pages with the read ones left out.
+		{"All unread", scope{unread: true}, inAll + ` AND read = 0`, []any{news.Int64}},
+		{"Music unread", scope{folder: music.Int64, unread: true}, `feed_id IN (?, ?) AND read = 0`, []any{m1, m2}},
+		{"a feed unread", scope{folder: music.Int64, feed: m2, unread: true}, `feed_id = ? AND read = 0`, []any{m2}},
+	}
+	check := func(stage string) {
+		t.Helper()
+		var off int
+		st.db.QueryRow(`SELECT COUNT(*) FROM feeds f WHERE total <> (SELECT COUNT(*) FROM items WHERE feed_id = f.id)
+			OR unread <> (SELECT COUNT(*) FROM items WHERE feed_id = f.id AND read = 0)`).Scan(&off)
+		if off > 0 {
+			t.Errorf("%s: the own counts of %d feeds are off", stage, off)
+		}
+		fs, ns, allUnread, err := st.folders()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range scopes {
+			var all, unread int
+			st.db.QueryRow(`SELECT COUNT(*), SUM(read = 0) FROM items WHERE `+x.where, x.args...).Scan(&all, &unread)
+			if a, u, err := st.counts(x.sc, fs, ns); err != nil || a != all || u != unread {
+				t.Errorf("%s, %s counts %d, %d unread, %v; want %d, %d", stage, x.name, a, u, err, all, unread)
+			}
+			if x.name == "All" && allUnread != unread {
+				t.Errorf("%s: the All chip counts %d, want %d", stage, allUnread, unread)
+			}
+			var want []int64
+			rows, _ := st.db.Query(`SELECT id FROM items WHERE `+x.where+` ORDER BY published DESC, id DESC`, x.args...)
+			for rows.Next() {
+				var id int64
+				rows.Scan(&id)
+				want = append(want, id)
+			}
+			rows.Close()
+			var got []int64 // two at a time, to page through them as the pager does
+			for pub, id := int64(math.MaxInt64), int64(math.MaxInt64); ; {
+				cards, err := st.articles(x.sc, pub, id, 2)
+				if err != nil {
+					t.Fatalf("%s, %s: %v", stage, x.name, err)
+				}
+				if len(cards) == 0 {
+					break
+				}
+				for _, c := range cards {
+					got = append(got, c.ID)
+				}
+				last := cards[len(cards)-1]
+				pub, id = last.Published, last.ID
+				if n, err := st.newerCount(x.sc, pub, id); err != nil || n != len(got) {
+					t.Errorf("%s, %s: newerCount at %d is %d, %v; want %d", stage, x.name, len(got), n, err, len(got))
+				}
+				if p, i, err := st.cursorAt(x.sc, len(got)-1); err != nil || p != pub || i != id {
+					t.Errorf("%s, %s: cursorAt %d is %d-%d, %v; want %d-%d", stage, x.name, len(got)-1, p, i, err, pub, id)
+				}
+			}
+			if fmt.Sprint(got) != fmt.Sprint(want) || len(want) == 0 && stage == "as they arrive" {
+				t.Errorf("%s, %s lists %v, want %v", stage, x.name, got, want)
+			}
+		}
+		for _, f := range fs {
+			var unread int
+			st.db.QueryRow(`SELECT COUNT(*) FROM items WHERE read = 0 AND feed_id IN (SELECT id FROM feeds WHERE folder_id = ?)`,
+				f.ID).Scan(&unread)
+			if f.Unread != unread {
+				t.Errorf("%s: the %s chip counts %d, want %d", stage, f.Name, f.Unread, unread)
+			}
+		}
+	}
+	check("as they arrive")
+	cards, _ := st.articles(scope{folder: music.Int64}, math.MaxInt64, math.MaxInt64, 1)
+	for range 2 { // the second time it's read already
+		if _, err := st.markRead(cards[0].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("one opened, twice")
+	if err := st.markAllRead(scope{folder: news.Int64}, 9); err != nil {
+		t.Fatal(err)
+	}
+	check("News read up to id 9")
+	if err := st.prune(1020); err != nil {
+		t.Fatal(err)
+	}
+	check("pruned")
+	add(11, m1, false, "seen again") // stored already: only its title changes
+	add(20, m2, false, "new")
+	check("one new, one seen again")
+	if err := st.removeFeed(gone); err != nil {
+		t.Fatal(err)
+	}
+	check("a feed removed")
+}
+
+// TestQueryPlans checks that each kind of page reads the index it was written for, as SQLite would otherwise walk
+// every article for a small feed, a small folder or the favourites, and count them all from the table.
+func TestQueryPlans(t *testing.T) {
+	st := newTestStore(t)
+	plan := func(q string, args ...any) string {
+		rows, err := st.ro.Query(`EXPLAIN QUERY PLAN `+q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var steps []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			rows.Scan(&id, &parent, &unused, &detail)
+			steps = append(steps, detail)
+		}
+		return strings.Join(steps, "; ")
+	}
+	for _, x := range []struct {
+		name string
+		sc   scope
+		want string
+	}{
+		{"All", scope{}, "INDEX items_newest"},
+		{"a folder", scope{folder: 1}, "INDEX items_feed_newest (feed_id=? AND published<?)"},
+		{"a feed", scope{feed: 1}, "INDEX items_feed_newest (feed_id=? AND published<?)"},
+		{"Favourites", scope{favourites: true}, "INDEX items_favourite"},
+		{"All, unread only", scope{unread: true}, "INDEX items_unread_newest"},
+		{"a folder, unread only", scope{folder: 1, unread: true}, "INDEX items_feed_unread_newest (feed_id=? AND published<?)"},
+		{"a feed, unread only", scope{feed: 1, unread: true}, "INDEX items_feed_unread_newest (feed_id=? AND published<?)"},
+	} {
+		q, id := articlesQuery(x.sc)
+		if p := plan(q, id, 1, 1, 61); !strings.Contains(p, x.want) {
+			t.Errorf("%s reads %q, want %s", x.name, p, x.want)
+		}
+	}
+	if p := plan(feedCountsQuery); p != "SCAN feeds" {
+		t.Errorf("the feeds' counts read %q, want the feeds alone", p)
+	}
+}
+
+// TestMigrateCounts opens a database from before the feeds kept their own counts: the columns, the triggers and the
+// counts come at once, and the triggers keep them from then on.
+func TestMigrateCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := strings.Replace(schema, "  last_ok    INTEGER NOT NULL DEFAULT 0,    -- unix time\n"+
+		"  total      INTEGER NOT NULL DEFAULT 0,    -- its items, and\n"+
+		"  unread     INTEGER NOT NULL DEFAULT 0     -- the unread ones among them: both kept by triggers (countTriggers)\n",
+		"  last_ok    INTEGER NOT NULL DEFAULT 0\n", 1)
+	if strings.Contains(before, "total      INTEGER") {
+		t.Fatal("the schema's total and unread lines changed; update this test")
+	}
+	if _, err := old.Exec(before + `INSERT INTO feeds (title, url) VALUES ('A', 'https://example.com/a'), ('B', 'https://example.com/b');
+		INSERT INTO items (feed_id, guid, title, link, summary, image, published, read) VALUES
+		(1, 'a1', '', 'https://example.com/a1', '', '', 1000, 0), (1, 'a2', '', 'https://example.com/a2', '', '', 1001, 1),
+		(2, 'b1', '', 'https://example.com/b1', '', '', 1002, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.close()
+	counts := func() string {
+		var c string
+		st.db.QueryRow(`SELECT group_concat(id || ':' || total || '/' || unread, ' ') FROM feeds`).Scan(&c)
+		return c
+	}
+	if c := counts(); c != "1:2/1 2:1/1" {
+		t.Errorf("after the upgrade: %s, want 1:2/1 2:1/1", c)
+	}
+	st.addItems(2, []newItem{{GUID: "b2", Title: "B2", Link: "https://example.com/b2", Published: 1003}})
+	st.markRead(1)
+	if c := counts(); c != "1:2/0 2:2/2" {
+		t.Errorf("after one new and one read: %s, want 1:2/0 2:2/2", c)
+	}
+}
+
+// TestItemIDsNeverReused checks that an item's id isn't handed out again once the item is gone, in a new database
+// and in one from before AUTOINCREMENT, which the upgrade rebuilds with its ids, favourites and counts. A Mark read
+// watermark from before must leave the new item unread, and an old card's id must find nothing.
+func TestItemIDsNeverReused(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		t.Run(fmt.Sprintf("old=%v", old), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "courant.db")
+			db, err := sql.Open("sqlite", "file:"+path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := schema
+			if old {
+				before = strings.ReplaceAll(before, " AUTOINCREMENT", "")
+			}
+			_, err = db.Exec(before + `INSERT INTO feeds (title, url) VALUES ('Feed', 'https://example.com/feed');
+				INSERT INTO items (id, feed_id, guid, title, link, summary, image, published, favourite_at)
+				VALUES (1, 1, 'kept', 'Kept', 'https://example.com/kept', '', '', 1, 123),
+				       (9, 1, 'old', 'Old', 'https://example.com/old', '', '', 1, 0)`)
+			db.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := openStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.close()
+			if all, unread := pageCounts(t, st, scope{}); all != 2 || unread != 2 {
+				t.Fatalf("after opening: %d, %d unread; want 2, 2", all, unread)
+			}
+			if err := st.prune(2); err != nil { // the highest id, 9, goes; the favourite stays
+				t.Fatal(err)
+			}
+			if _, err := st.addItems(1, []newItem{{GUID: "new", Link: "https://example.com/new", Published: 3}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.markAllRead(scope{}, 9); err != nil { // a page from before the new item
+				t.Fatal(err)
+			}
+			var id, at int64
+			var read bool
+			if err := st.db.QueryRow(`SELECT id, read FROM items WHERE guid = 'new'`).Scan(&id, &read); err != nil || id <= 9 || read {
+				t.Errorf("the new item: id %d, read %v, %v; want an id above 9, unread", id, read, err)
+			}
+			if err := st.db.QueryRow(`SELECT favourite_at FROM items WHERE id = 1`).Scan(&at); err != nil || at != 123 {
+				t.Errorf("the favourite: %d, %v; want 123", at, err)
+			}
+			if _, err := st.markRead(9); err != sql.ErrNoRows {
+				t.Errorf("an old card's id found an item: %v", err)
+			}
+			if all, unread := pageCounts(t, st, scope{}); all != 2 || unread != 1 {
+				t.Errorf("at the end: %d, %d unread; want 2, 1", all, unread)
+			}
+		})
+	}
+}
+
+// TestSubscriptionIDsNeverReused checks that a feed's or a folder's id isn't handed out again once it's gone, in a
+// new database, one from before AUTOINCREMENT and one with it on feeds only (whose sequence must survive), which the
+// upgrade rebuilds with every id, count, favourite and foreign key. A check or a form from before must then find
+// nothing, not the new feed or folder; and a restart must not hand the ids out either.
+func TestSubscriptionIDsNeverReused(t *testing.T) {
+	for _, mode := range []string{"new", "old", "mixed"} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "courant.db")
+			db, err := sql.Open("sqlite", "file:"+path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := schema
+			if mode == "old" {
+				before = strings.ReplaceAll(before, " AUTOINCREMENT", "")
+			} else if mode == "mixed" {
+				before = strings.Replace(before, foldersTable, strings.ReplaceAll(foldersTable, " AUTOINCREMENT", ""), 1)
+			}
+			_, err = db.Exec(before + `
+				INSERT INTO folders (id, name, in_all) VALUES (1, 'Kept', 0), (2, 'Removed', 1);
+				INSERT INTO feeds (id, folder_id, title, url) VALUES
+					(1, 1, 'Kept', 'https://example.com/kept'), (2, 2, 'Removed', 'https://example.com/removed');
+				INSERT INTO items (id, feed_id, guid, title, link, summary, image, published, favourite_at)
+					VALUES (7, 1, 'kept', 'Kept', 'https://example.com/article', '', '', 1, 123);`)
+			if err == nil && mode == "mixed" {
+				_, err = db.Exec(`UPDATE sqlite_sequence SET seq = 99 WHERE name = 'feeds'`)
+			}
+			db.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := openStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, err := st.getFeed(2) // as a check under way holds it
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.removeFeed(2); err != nil { // its folder goes with it
+				t.Fatal(err)
+			}
+			folder := mustFolder(t, st, "New")
+			id := mustFeed(t, st, folder, "https://example.com/new")
+			if folder.Int64 <= 2 || id <= 2 {
+				t.Errorf("handed out again: folder %d, feed %d", folder.Int64, id)
+			}
+			if mode == "mixed" && id <= 99 {
+				t.Errorf("the feeds' sequence was lost: feed %d", id)
+			}
+			if err := st.saveFeed(old, 9999); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.renameFolder(2, "Stale form"); err != nil {
+				t.Fatal(err)
+			}
+			if f, err := st.getFeed(id); err != nil || f.URL != "https://example.com/new" {
+				t.Errorf("the old check changed the new feed: %+v, %v", f, err)
+			}
+			var name string
+			if err := st.ro.QueryRow(`SELECT name FROM folders WHERE id = ?`, folder).Scan(&name); err != nil || name != "New" {
+				t.Errorf("the old form changed the new folder: %q, %v", name, err)
+			}
+			var problems int
+			if err := st.ro.QueryRow(`SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&problems); err != nil || problems != 0 {
+				t.Errorf("foreign key problems: %d, %v", problems, err)
+			}
+			var on bool
+			if err := st.db.QueryRow(`PRAGMA foreign_keys`).Scan(&on); err != nil || !on {
+				t.Fatalf("foreign keys left off: %v", err)
+			}
+			cards, err := st.articles(scope{favourites: true}, math.MaxInt64, math.MaxInt64, 10)
+			if err != nil || len(cards) != 1 || cards[0].ID != 7 || !cards[0].Favourite {
+				t.Fatalf("the favourite: %+v, %v", cards, err)
+			}
+			if all, unread := pageCounts(t, st, scope{folder: 1}); all != 1 || unread != 1 {
+				t.Errorf("Kept counts %d, %d unread; want 1, 1", all, unread)
+			}
+			if err := st.removeFeed(id); err != nil {
+				t.Fatal(err)
+			}
+			st.close()
+			if st, err = openStore(path); err != nil {
+				t.Fatal(err)
+			}
+			defer st.close()
+			nextFolder := mustFolder(t, st, "After restart")
+			next := mustFeed(t, st, nextFolder, "https://example.com/next")
+			if next <= id || nextFolder.Int64 <= folder.Int64 {
+				t.Errorf("after a restart: feed %d after %d, folder %d after %d", next, id, nextFolder.Int64, folder.Int64)
+			}
+		})
+	}
+}
+
+// TestSubscriptionRebuildRollsBack checks that a rebuild that can't keep its foreign keys changes nothing: the old
+// tables stay as they were, without leftovers, and foreign keys are on again.
+func TestSubscriptionRebuildRollsBack(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "broken.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(strings.ReplaceAll(schema, " AUTOINCREMENT", "") +
+		`INSERT INTO feeds (folder_id, title, url) VALUES (99, 'Orphan', 'https://example.com/feed')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := autoincrementSubscriptions(db); err == nil {
+		t.Fatal("rebuilt with a feed whose folder is missing")
+	}
+	var title string
+	if err := db.QueryRow(`SELECT title FROM feeds WHERE id = 1`).Scan(&title); err != nil || title != "Orphan" {
+		t.Fatalf("the old feed: %q, %v", title, err)
+	}
+	var on bool
+	if err := db.QueryRow(`PRAGMA foreign_keys`).Scan(&on); err != nil || !on {
+		t.Fatalf("foreign keys left off: %v", err)
+	}
+	var left int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('feeds_new', 'folders_new')`).
+		Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d tables left over, %v", left, err)
+	}
+}
+
+// TestItemIdentityConflict checks that an item whose guid names one stored article and whose link names another
+// updates only the one with its link, as one link is one article.
+func TestItemIdentityConflict(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	if _, err := st.addItems(fid, []newItem{
+		{GUID: "a", Title: "Article A", Link: "https://example.com/a", Published: 1},
+		{GUID: "b", Title: "Article B", Link: "https://example.com/b", Published: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.addItems(fid, []newItem{{GUID: "a", Title: "Revised B", Link: "https://example.com/b", Published: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	cards, err := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10)
+	if err != nil || len(cards) != 2 || cards[0].Title != "Revised B" || cards[1].Title != "Article A" {
+		t.Fatalf("after the conflict: %+v, %v; want Revised B and Article A", cards, err)
+	}
+}
+
+// TestSkippedItemsUseNoID checks that an item the feed has already, offered again at every check, doesn't use up an
+// id: the next new one gets the next number.
+func TestSkippedItemsUseNoID(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	a := newItem{GUID: "a", Title: "A", Link: "https://example.com/a", Published: 1}
+	for range 5 {
+		if _, err := st.addItems(fid, []newItem{a}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.addItems(fid, []newItem{{GUID: "b", Title: "B", Link: "https://example.com/b", Published: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	var ids string
+	if err := st.db.QueryRow(`SELECT group_concat(id, ' ') FROM (SELECT id FROM items ORDER BY id)`).Scan(&ids); err != nil || ids != "1 2" {
+		t.Errorf("ids %q, %v; want 1 2", ids, err)
+	}
+}
+
+// BenchmarkUnreadPage times a page of unread articles among 100,000 read ones, as a device that hides the read
+// ones sees it: the unread-only indexes find the one at once.
+func BenchmarkUnreadPage(b *testing.B) {
+	st, err := openStore(filepath.Join(b.TempDir(), "courant.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer st.close()
+	if _, err := st.db.Exec(`
+		INSERT INTO folders (name) VALUES ('News');
+		INSERT INTO feeds (folder_id, title, url) VALUES (1, 'News', 'https://example.com/feed');
+		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 100000)
+		INSERT INTO items (feed_id, guid, title, link, summary, image, published, read)
+			SELECT 1, CAST(i AS TEXT), 'T', 'https://example.com/' || i, '', '', i, i > 1 FROM n;`); err != nil {
+		b.Fatal(err)
+	}
+	for _, x := range []struct {
+		name string
+		sc   scope
+	}{{"All", scope{unread: true}}, {"Folder", scope{folder: 1, unread: true}}, {"Feed", scope{feed: 1, unread: true}}} {
+		b.Run(x.name, func(b *testing.B) {
+			for b.Loop() {
+				if cards, err := st.articles(x.sc, math.MaxInt64, math.MaxInt64, pageSize+1); err != nil || len(cards) != 1 {
+					b.Fatalf("%d cards, %v; want the one unread", len(cards), err)
+				}
+			}
+		})
 	}
 }

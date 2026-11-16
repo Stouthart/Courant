@@ -1,22 +1,23 @@
-<!-- 1.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
 A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and your browser loads the article images from the sites themselves.
 
-<p align="center"><img src="docs/screenshot-astra.png" width="360" alt="Courant on a RedMagic Astra in dark mode: All, 2,769 unread, the folder chips from Apple to Marketing, and article cards with their pictures from AD and nu.nl, the one at the bottom left already read and in black and white"></p>
+<p align="center"><img src="docs/screenshot-astra-articles.png" width="360" alt="Courant on a RedMagic Astra in dark mode: the Android folder, 436 unread, with the heart for the favourites before All and the folder chips, and article cards from XDA and Android Authority with their pictures"> <img src="docs/screenshot-astra-feeds.png" width="360" alt="The Feeds page on a RedMagic Astra in light mode: Add a feed, and the Android folder open with its 7 feeds, each with how often it is checked, when next and its unread articles, and Rename, Hide from All and Mark 436 read below them"></p>
 
-This is **version 1.0**.
+This is **version 1.1**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
-- **Cards** with image, title, source, age and the first lines of the summary: one column on a phone, up to four on a wide screen. A card without an image keeps its text level with its neighbours. An article you opened stays, with a grey title and its image in faded black and white; the counts are of the unread ones.
+- **Cards** with image, title, source, age and the first lines of the summary: one column on a phone, up to four on a wide screen. A card without an image keeps its text level with its neighbours. An article you opened stays, with a grey title and its image in faded black and white, unless you hide read articles; the counts are of the unread ones.
 - **Folders** as chips along the top, A to Z, each with its unread count, and an address of its own, such as `/tech`. The green **Courant** in the heading leads back to all of them.
 - **One feed** at a time: tap the source name on a card, or a feed's name on the Feeds page, for its articles alone, at an address such as `/music/synthtopia`.
-- **Mark all read** marks every unread article in the folder or feed you're in, up to the newest one the page knew of, so articles that arrived after it stay unread. It's off until you turn it on in **Settings**, per device, so it can't be tapped by accident. **‹** and **›** (Newer and Older) page through the rest, with where you are, such as `61–120 of 1,784`.
+- **Favourites**: point at a card and tap its heart to keep the article; the heart before **All** lists your favourites, kept past the 30 days until you take them out. On a touch screen a favourite shows its filled heart, as a sign; adding one is for a mouse, for now.
+- **‹** and **›** (Newer and Older) page through the articles, with where you are, such as `61–120 of 1,784`.
 - **Refresh** checks every working feed at once and shows the result.
-- **Feeds** manages the subscriptions: add a feed by its address or just its site's, rename it, move it to another folder, change its address, check it now, remove it; rename folders (one goes by itself when its last feed leaves it), or leave a busy one out of **All** to read it on its own (its chip still has every article); export and import OPML.
-- **Settings** has **Appearance** (System, Light or Dark) and **Mark all read** (Off or On), each kept per device.
+- **Feeds** manages the subscriptions: add a feed by its address or just its site's, rename it, move it to another folder, change its address, check it now, remove it; rename folders (one goes by itself when its last feed leaves it), mark one read (up to the newest article the page knew of, so later ones stay unread), or leave a busy one out of **All** to read it on its own (its chip still has every article); export and import OPML.
+- **Settings** shows your totals (feeds, unread articles including folders left out of All, and failing feeds when any are), leads to **Feeds** on wider screens, and has **Read articles** (Show, or Hide them from every page but Favourites) and **Appearance** (System, Light or Dark), each kept per device.
 - **Backups**: after every change to your feeds, a dated OPML copy next to the database.
 
 ## Requirements
@@ -99,28 +100,29 @@ On Android 17, a browser needs permission to reach the home network: allow **Nea
 ## How it fetches
 
 - Every minute it checks the feeds that are due: four at a time, and one at a time per site.
-- Each feed has its own interval, from **15 minutes to 6 hours**: halved when a check finds news, half as long again when it doesn't. A check you ask for, with **Refresh** or **Check now**, can shorten it but never stretches it.
+- Each feed has its own interval, from **15 minutes to 6 hours**, starting at 1 hour: halved when a check finds news, half as long again when it doesn't, give or take 10 % so feeds don't all come due together. A check you ask for, with **Refresh** or **Check now**, can shorten it but never stretches it.
 - It asks only for what changed (`If-None-Match`, `If-Modified-Since`), skips a body that's the same as last time, and respects `Retry-After`, `Cache-Control: max-age` and an RSS `<ttl>`.
 - A failing feed is retried later each time, up to once a day, and shows its error on the **Feeds** page, where its folder counts the failing feeds in red and opens by itself. **Refresh** leaves failing feeds alone, so it doesn't wait for their timeouts.
 - A feed that moved for good (`301`, `308`) gets its new address saved.
-- On a feed's first check, articles older than 7 days arrive read. Articles older than 60 days are deleted.
-- Images: the article's own picture before the feed's thumbnail, which is used only when nothing else is offered; of the sizes on offer (`srcset`, Media RSS widths), the one closest to 768 px from above; a Blogger image at 800 px. An article seen again gets the better image too. A new article whose feed offers no image gets the share image of its page (`og:image`, else `twitter:image`), as Feedly does: that page is read once, when the article arrives.
+- One link is one article per feed: a feed that lists an article twice, or under a new ID (as BBC does), keeps one card, which takes the feed's latest title and summary, and the better image.
+- On a feed's first check, articles older than 7 days arrive read. Articles older than 30 days are deleted, unless they're favourites.
+- Images: the article's own picture before the feed's thumbnail, which is used only when nothing else is offered; of the sizes on offer (`srcset`, Media RSS widths), the one closest to 768 px from above; a Blogger image at 800 px. A new article whose feed offers no image gets the share image of its page (`og:image`, else `twitter:image`), as Feedly does: that page is read once, when the article arrives.
 - It never fetches from your own network: an address that leads to the router, your devices or `localhost` is refused, also after a redirect.
 
 ## Backups
 
-At every start and after every change to your feeds or folders, Courant writes the feed list as OPML to its backups folder, as `courant-YYYYMMDD-HHMMSS.mmm.opml`, unless nothing changed since the last one. It keeps the newest 30. They hold your feeds and folders, not what you've read or which folders are left out of All: OPML has no place for either. **Export** on the Feeds page downloads the same file; **Import** adds the feeds from one.
+At every start and after every change to your feeds or folders, Courant writes the feed list as OPML to its backups folder, as `courant-YYYYMMDD-HHMMSS.mmm.opml`, unless nothing changed since the last one. It keeps the newest 30. They hold your feeds and folders, not what you've read, your favourites, or which folders are left out of All: OPML has no place for them. **Export** on the Feeds page downloads the same file; **Import** adds the feeds from one.
 
 ## Notes
 
 - **No login.** Courant is meant for your home network and VPN: anyone who can reach it can read and manage your feeds. Its forms only accept posts from its own pages, and its pages run no scripts at all (`script-src 'none'`).
-- Pages are compressed (gzip) and never cached, so going back shows a page as it is now, with the articles you opened marked read. The stylesheet is cached for good: its address changes with every build.
+- Pages are compressed (gzip) and never cached, so going back shows a page as it is now, with the articles you opened marked read, or gone when you hide read articles. The stylesheet is cached for good: its address changes with every build.
 - Articles open in your browser at the site itself. Courant sends sites no referrer.
 - Build output and the database go to `build.nosync` and `data.nosync` folders, which iCloud Drive doesn't sync.
 
 ## Credits
 
-The icons are Google's Material Icons `arrow_back`, `chevron_left`, `chevron_right`, `done_all`, `edit`, `expand_more`, `refresh`, `rss_feed` and `settings`, under the Apache License 2.0. Feeds are parsed by [gofeed] (MIT License); the database is [SQLite] through the pure-Go [SQLite driver] (BSD 3-Clause License).
+The icons are Google's Material Icons `arrow_back`, `chevron_left`, `chevron_right`, `edit`, `expand_more`, `favorite`, `favorite_border`, `refresh`, `rss_feed` and `settings`, under the Apache License 2.0. Feeds are parsed by [gofeed] (MIT License); the database is [SQLite] through the pure-Go [SQLite driver] (BSD 3-Clause License).
 
 ## License
 
