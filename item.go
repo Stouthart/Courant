@@ -20,19 +20,15 @@ const (
 	wantWidth  = 768 // image width to aim for: a card is up to about 380 px wide, so this covers a 2x screen
 )
 
-// convert turns a parsed feed into items to store. Items older than keepFor are left out. On a feed's
-// first check, items older than firstRead arrive read, so an import doesn't bury today's news.
-func convert(p *gofeed.Feed, base *url.URL, first bool, now time.Time) []newItem {
+// convert turns a parsed feed into items to store, all unread. Items older than keepFor are left out; older ones
+// than unreadWindow come in unread too, but don't count (moveUnreadWindow).
+func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 	// A relative item link belongs to the site the feed names, not to the feed's own address: HBR's feed lives on
 	// feeds.harvardbusiness.org, its articles on hbr.org.
 	if site := resolve(base, p.Link); site != "" {
 		base, _ = url.Parse(site)
 	}
 	horizon := now.Add(-keepFor)
-	var readBefore time.Time
-	if first {
-		readBefore = now.Add(-firstRead)
-	}
 	items := make([]newItem, 0, len(p.Items))
 	for _, it := range p.Items {
 		link := resolve(base, it.Link)
@@ -62,7 +58,6 @@ func convert(p *gofeed.Feed, base *url.URL, first bool, now time.Time) []newItem
 			Summary:   clip(cmp.Or(plain(it.Description), plain(it.Content)), maxSummary), // a description can be just an image
 			Image:     resolve(page, image(it)),
 			Published: pub.Unix(),
-			Read:      pub.Before(readBefore),
 		})
 	}
 	return items

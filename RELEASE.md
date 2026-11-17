@@ -1,8 +1,14 @@
-<!-- 1.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 1.2 - November 2026
+
+- **Unread for a day:** the counts take the unread articles of the last 24 hours: the chips, the heading, the totals in Settings and the Feeds page. An older one you haven't opened stays unread and looks as it did, but no longer counts, so with some 1,400 articles a day the counts show what's new rather than piling up for 30 days. Nothing is marked read but by you: a new feed's older articles no longer arrive read.
+- **Hide read articles** lists the same unread articles the counts count, those of the last 24 hours.
+- **Mark as read:** each folder on the Feeds page has **Mark as read**, without a number, as it marks the older unread articles too, which the count leaves out. It marks a folder only.
 
 ## 1.1 - November 2026
 

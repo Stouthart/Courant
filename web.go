@@ -295,15 +295,16 @@ func (w *web) read(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, link, http.StatusSeeOther)
 }
 
+// readAll is a folder's Mark as read, on the Feeds page: its unread articles read, up to the newest the page knew of
+// (max), so ones that arrived since stay unread. It takes a folder only, never All or a single feed.
 func (w *web) readAll(rw http.ResponseWriter, r *http.Request) {
-	fid, err1 := strconv.ParseInt(r.FormValue("folder"), 10, 64)
+	folder, err1 := strconv.ParseInt(r.FormValue("folder"), 10, 64)
 	maxID, err2 := strconv.ParseInt(r.FormValue("max"), 10, 64)
-	feed, err3 := strconv.ParseInt(cmp.Or(r.FormValue("feed"), "0"), 10, 64)
-	if err1 != nil || err2 != nil || err3 != nil || fid < 0 || feed < 0 || maxID < 0 { // never All by mistake
+	if err1 != nil || err2 != nil || folder <= 0 || maxID < 0 {
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
 	}
-	if err := w.st.markAllRead(scope{folder: fid, feed: feed}, maxID); err != nil {
+	if err := w.st.markFolderRead(folder, maxID); err != nil {
 		w.fail(rw, err)
 		return
 	}

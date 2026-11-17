@@ -158,7 +158,7 @@ func TestConvert(t *testing.T) {
 		{Title: "From the future", Link: "/c", PublishedParsed: &future},
 		{Title: "No link"},
 	}}
-	items := convert(p, base, true, now)
+	items := convert(p, base, now)
 	if len(items) != 2 {
 		t.Fatalf("got %d items, want 2 (too old and linkless left out): %+v", len(items), items)
 	}
@@ -166,8 +166,8 @@ func TestConvert(t *testing.T) {
 	if a.Summary != "The body text." || a.Image != "https://example.com/i.jpg" || a.Link != "https://example.com/a" {
 		t.Errorf("first item = %+v", a)
 	}
-	if !a.Read {
-		t.Error("on a feed's first check, a 10-day-old item should arrive read")
+	if a.Read {
+		t.Error("a 10-day-old item arrived read; it should arrive unread, and only not count")
 	}
 	if items[1].Published != now.Unix() || items[1].Read {
 		t.Errorf("a future date should become now and stay unread: %+v", items[1])
@@ -176,7 +176,7 @@ func TestConvert(t *testing.T) {
 	// HBR: the feed on feeds.harvardbusiness.org, its articles on hbr.org, linked without the host
 	hbr := &gofeed.Feed{Link: "http://hbr.org", Items: []*gofeed.Item{{Title: "T", Link: "/2026/11/a", PublishedParsed: &recent}}}
 	feedURL, _ := url.Parse("http://feeds.harvardbusiness.org/harvardbusiness/")
-	if got := convert(hbr, feedURL, false, now); len(got) != 1 || got[0].Link != "http://hbr.org/2026/11/a" {
+	if got := convert(hbr, feedURL, now); len(got) != 1 || got[0].Link != "http://hbr.org/2026/11/a" {
 		t.Errorf("a relative link on HBR's feed: %+v", got)
 	}
 }

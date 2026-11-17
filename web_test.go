@@ -96,7 +96,7 @@ func TestMarkFolderRead(t *testing.T) {
 	if strings.Contains(get("/"), `action="/read-all"`) {
 		t.Error("the article page still has Mark all read")
 	}
-	if page := get("/feeds"); strings.Count(page, ">Mark 1 read<") != 2 {
+	if page := get("/feeds"); strings.Count(page, ">Mark as read<") != 2 {
 		t.Fatal("the Feeds page lacks a Mark read for each folder with unread articles")
 	}
 	maxID, _ := st.maxItemID()
@@ -180,7 +180,7 @@ func TestReadAllInvalidScope(t *testing.T) {
 	}
 	h := newWeb(st, nil, nil).routes()
 	for _, values := range []string{
-		"folder=0&feed=bad&max=100", "folder=-1&feed=0&max=100", "folder=0&feed=-1&max=100", "folder=0&feed=0&max=-1",
+		"max=100", "folder=0&max=100", "folder=-1&max=100", "folder=bad&max=100", "folder=1&max=-1", "folder=1",
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/read-all", strings.NewReader(values))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

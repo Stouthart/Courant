@@ -64,12 +64,4 @@ func TestFeedPage(t *testing.T) {
 	if resp := get("/all"); resp.StatusCode != http.StatusFound {
 		t.Errorf("/all on its own: %d, want a redirect home", resp.StatusCode)
 	}
-
-	maxID, _ := st.maxItemID()
-	if err := st.markAllRead(scope{folder: music.Int64, feed: synth}, maxID); err != nil {
-		t.Fatal(err)
-	}
-	if _, n := pageCounts(t, st, scope{feed: other}); n != 1 {
-		t.Errorf("Mark all read on one feed touched another: %d unread left there, want 1", n)
-	}
 }

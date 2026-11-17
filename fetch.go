@@ -26,15 +26,15 @@ import (
 )
 
 const (
-	minInterval = 15 * time.Minute // a busy feed is checked at most this often
-	maxInterval = 6 * time.Hour    // a quiet feed at least this often
-	maxBackoff  = 24 * time.Hour   // a failing feed at least this often
-	keepFor     = 30 * 24 * time.Hour
-	firstRead   = 7 * 24 * time.Hour // on a new feed's first check, older items arrive read
-	workers     = 4
-	maxBody     = 16 << 20
-	userAgent   = "Mozilla/5.0 (compatible; Courant/" + version + ")"
-	accept      = "application/rss+xml, application/atom+xml, application/feed+json, " +
+	minInterval  = 15 * time.Minute // a busy feed is checked at most this often
+	maxInterval  = 6 * time.Hour    // a quiet feed at least this often
+	maxBackoff   = 24 * time.Hour   // a failing feed at least this often
+	keepFor      = 30 * 24 * time.Hour
+	unreadWindow = 24 * time.Hour // an unread item counts this long after it was published (moveUnreadWindow)
+	workers      = 4
+	maxBody      = 16 << 20
+	userAgent    = "Mozilla/5.0 (compatible; Courant/" + version + ")"
+	accept       = "application/rss+xml, application/atom+xml, application/feed+json, " +
 		"application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
 )
 
@@ -123,16 +123,23 @@ func readBody(r io.Reader) ([]byte, error) {
 
 // bare drops the `Get "<url>":` a failed request starts with: the feeds page already shows the address.
 func bare(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
 		return ue.Err
 	}
 	return err
 }
 
+// moveUnreadWindow lets the counts go by the last unreadWindow, moved on at every pass, once a minute.
+func (f *fetcher) moveUnreadWindow(now time.Time) {
+	if err := f.st.moveUnreadWindow(now.Add(-unreadWindow).Unix()); err != nil {
+		log.Print(err)
+	}
+}
+
 // run checks the due feeds once a minute until the context ends.
 func (f *fetcher) run(delay time.Duration) {
 	defer close(f.done)
+	f.moveUnreadWindow(time.Now()) // the counts right from the start, also after Courant was down a while
 	select {
 	case <-f.ctx.Done():
 		return
@@ -182,6 +189,7 @@ func (f *fetcher) pass(manual bool) {
 		return
 	}
 	now := time.Now()
+	f.moveUnreadWindow(now)
 	due, err := f.st.dueFeeds(now.Unix())
 	if err != nil {
 		log.Print(err)
@@ -342,7 +350,7 @@ func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, error) {
 			mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 			return 0, hint, fmt.Errorf("not a feed (%s)", cmp.Or(mt, "no content type"))
 		}
-		items := convert(parsed, resp.Request.URL, fd.LastOK == 0, now)
+		items := convert(parsed, resp.Request.URL, now)
 		f.pageImages(fd.ID, items)
 		n, err = f.st.addItems(fd.ID, items)
 		if err != nil {

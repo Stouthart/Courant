@@ -34,13 +34,16 @@ const feedsTable = `
   last_error TEXT NOT NULL DEFAULT '',
   last_ok    INTEGER NOT NULL DEFAULT 0,    -- unix time
   total      INTEGER NOT NULL DEFAULT 0,    -- its items, and
-  unread     INTEGER NOT NULL DEFAULT 0     -- the unread ones among them: both kept by triggers (countTriggers)
+  unread     INTEGER NOT NULL DEFAULT 0     -- its unread ones in the window (unread_since): both kept by countTriggers
 `
 
 const schema = `
 CREATE TABLE IF NOT EXISTS folders (` + foldersTable + `);
 CREATE TABLE IF NOT EXISTS feeds (` + feedsTable + `);
 CREATE TABLE IF NOT EXISTS items (` + itemsTable + `);
+-- Where the window starts that unread items count in (moveUnreadWindow): one row, a unix time. An older unread item
+-- stays unread, and listed, but no longer counts.
+CREATE TABLE IF NOT EXISTS unread_since (at INTEGER NOT NULL);
 -- The article pages, newest first, read or not: All walks this one.
 DROP INDEX IF EXISTS items_unread;
 CREATE INDEX IF NOT EXISTS items_newest ON items (published DESC, id DESC);
@@ -124,8 +127,9 @@ type card struct {
 	Favourite bool // one of the favourites
 }
 
-// scope narrows the article pages to a folder, a single feed or the favourites; all zero is All. unread leaves the
-// read ones out, for a device that hides them (Settings › Read articles).
+// scope narrows the article pages to a folder, a single feed or the favourites; all zero is All. unread lists only
+// the unread ones in the window, the ones the counts count, for a device that hides read ones (Settings › Read
+// articles).
 type scope struct {
 	folder, feed int64
 	favourites   bool
@@ -192,20 +196,26 @@ func openStore(path string) (*store, error) {
 	return &store{db, ro}, nil
 }
 
-// countTriggers keep each feed's total and unread as its items come, go and are read, whatever the statement, so a
-// page reads them from 100 feeds rather than counting every item (on the router 6 ms → 0.5). An item never changes
-// feed, but if one did, both feeds would still be right.
+// countTriggers keep each feed's total, and its unread items in the window, as its items come, go and are read,
+// whatever the statement, so a page reads them from 100 feeds rather than counting every item (on the router 6 ms →
+// 0.5). An unread item counts while it's published after unread_since: the triggers go by that stored start, not by
+// the clock, as moveUnreadWindow does, so the two always agree. An item never changes feed or date, but if one did,
+// its counts would still be right.
 const countTriggers = `
 CREATE TRIGGER IF NOT EXISTS feed_counts_insert AFTER INSERT ON items BEGIN
-  UPDATE feeds SET total = total + 1, unread = unread + (NEW.read = 0) WHERE id = NEW.feed_id;
+  UPDATE feeds SET total = total + 1,
+    unread = unread + (NEW.read = 0 AND NEW.published > (SELECT at FROM unread_since)) WHERE id = NEW.feed_id;
 END;
 CREATE TRIGGER IF NOT EXISTS feed_counts_delete AFTER DELETE ON items BEGIN
-  UPDATE feeds SET total = total - 1, unread = unread - (OLD.read = 0) WHERE id = OLD.feed_id;
+  UPDATE feeds SET total = total - 1,
+    unread = unread - (OLD.read = 0 AND OLD.published > (SELECT at FROM unread_since)) WHERE id = OLD.feed_id;
 END;
-CREATE TRIGGER IF NOT EXISTS feed_counts_update AFTER UPDATE OF read, feed_id ON items
-WHEN OLD.read IS NOT NEW.read OR OLD.feed_id IS NOT NEW.feed_id BEGIN
-  UPDATE feeds SET total = total - 1, unread = unread - (OLD.read = 0) WHERE id = OLD.feed_id;
-  UPDATE feeds SET total = total + 1, unread = unread + (NEW.read = 0) WHERE id = NEW.feed_id;
+CREATE TRIGGER IF NOT EXISTS feed_counts_update AFTER UPDATE OF read, feed_id, published ON items
+WHEN OLD.read IS NOT NEW.read OR OLD.feed_id IS NOT NEW.feed_id OR OLD.published IS NOT NEW.published BEGIN
+  UPDATE feeds SET total = total - 1,
+    unread = unread - (OLD.read = 0 AND OLD.published > (SELECT at FROM unread_since)) WHERE id = OLD.feed_id;
+  UPDATE feeds SET total = total + 1,
+    unread = unread + (NEW.read = 0 AND NEW.published > (SELECT at FROM unread_since)) WHERE id = NEW.feed_id;
 END;
 `
 
@@ -246,10 +256,10 @@ func migrate(db *sql.DB) error {
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS items_favourite ON items (favourite_at) WHERE favourite_at > 0`); err != nil {
 		return err
 	}
-	// The feeds' counts are only as good as their triggers: a database without them gets them, the columns if need
-	// be, and its counts once, together.
-	if err := db.QueryRow(`SELECT COUNT(*) = 3 FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'feed_counts_%'`).
-		Scan(&has); err != nil {
+	// The feeds' counts are only as good as their triggers and the window's start: a database without them, or with
+	// the triggers from before the window, gets them, the columns if need be, and its counts once, together.
+	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'feed_counts_%'
+		AND sql LIKE '%unread_since%') = 3 AND (SELECT COUNT(*) FROM unread_since) = 1`).Scan(&has); err != nil {
 		return err
 	}
 	if !has {
@@ -374,8 +384,8 @@ func autoincrementItems(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// addCounts gives the feeds their total and unread columns if they lack them, the triggers that keep them, and
-// their counts as they are now, in one transaction.
+// addCounts gives the feeds their total and unread columns if they lack them, the window's start (a day ago), the
+// triggers that keep the counts, older ones replaced, and the counts as they are now, in one transaction.
 func addCounts(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -394,9 +404,17 @@ func addCounts(db *sql.DB) error {
 			}
 		}
 	}
-	if _, err := tx.Exec(countTriggers + `UPDATE feeds SET
+	if _, err := tx.Exec(`DELETE FROM unread_since`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO unread_since (at) VALUES (?)`, time.Now().Add(-unreadWindow).Unix()); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP TRIGGER IF EXISTS feed_counts_insert; DROP TRIGGER IF EXISTS feed_counts_delete;
+		DROP TRIGGER IF EXISTS feed_counts_update;` + countTriggers + `UPDATE feeds SET
 		total = (SELECT COUNT(*) FROM items WHERE feed_id = feeds.id),
-		unread = (SELECT COUNT(*) FROM items WHERE feed_id = feeds.id AND read = 0)`); err != nil {
+		unread = (SELECT COUNT(*) FROM items WHERE feed_id = feeds.id AND read = 0
+			AND published > (SELECT at FROM unread_since))`); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -643,7 +661,7 @@ func (sc scope) from() (string, int64) {
 	items, feedItems, unread := `items i`, `items i`, ""
 	if sc.unread { // the same walks over the unread ones alone, which SQLite has to be told too
 		items, feedItems = `items i INDEXED BY items_unread_newest`, `items i INDEXED BY items_feed_unread_newest`
-		unread = ` AND i.read = 0`
+		unread = ` AND i.read = 0 AND i.published > (SELECT at FROM unread_since)`
 	}
 	switch {
 	case sc.favourites:
@@ -684,12 +702,13 @@ func (s *store) articles(sc scope, beforePub, beforeID int64, limit int) ([]card
 	return cs, rows.Err()
 }
 
-// counts counts a scope's items and the unread ones among them, as sums of its feeds' counts from folders; only
-// Favourites count their own, from their index. A scope that leaves the read ones out has only its unread ones.
+// counts counts a scope's items and the unread ones among them in the window, as sums of its feeds' counts from
+// folders; only Favourites count their own, from their index. A scope that lists only those unread ones has only
+// them.
 func (s *store) counts(sc scope, fs []folder, ns []feedName) (all, unread int, err error) {
 	if sc.favourites {
-		err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(read = 0), 0) FROM items WHERE favourite_at > 0`).
-			Scan(&all, &unread)
+		err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(read = 0 AND published > (SELECT at FROM unread_since)), 0)
+			FROM items WHERE favourite_at > 0`).Scan(&all, &unread)
 	} else {
 		out := make(map[int64]bool) // the folders left out of All
 		for _, f := range fs {
@@ -736,14 +755,41 @@ func (s *store) markRead(id int64) (string, error) {
 	return link, err
 }
 
-// markAllRead marks a scope's unread items read up to maxID, so items that arrived after the page was shown stay
-// unread.
-func (s *store) markAllRead(sc scope, maxID int64) error {
-	_, err := s.db.Exec(`UPDATE items SET read = 1 WHERE read = 0 AND id <= ?3
-		AND (?1 = 0 OR feed_id IN (SELECT id FROM feeds WHERE folder_id = ?1)) AND (?2 = 0 OR feed_id = ?2)
-		AND (?1 + ?2 > 0 OR feed_id IN (SELECT f.id FROM feeds f WHERE `+shownInAll+`))`,
-		sc.folder, sc.feed, maxID)
+// markFolderRead marks a folder's unread items read, older ones too, up to maxID, so items that arrived after the
+// page was shown stay unread.
+func (s *store) markFolderRead(folder, maxID int64) error {
+	_, err := s.db.Exec(`UPDATE items SET read = 1 WHERE read = 0 AND id <= ?2
+		AND feed_id IN (SELECT id FROM feeds WHERE folder_id = ?1)`, folder, maxID)
 	return err
+}
+
+// moveUnreadWindow moves the window's start to a unix time, and the feeds' unread counts with it: the unread items
+// it leaves behind no longer count, and those it takes back in, should the clock have gone back, count again. One
+// transaction on the write connection, which the triggers work through too, so a count can't drift.
+func (s *store) moveUnreadWindow(start int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var at int64
+	if err := tx.QueryRow(`SELECT at FROM unread_since`).Scan(&at); err != nil || at == start {
+		return err
+	}
+	lo, hi, sign := at, start, -1 // forward: the ones published in (at, start] leave
+	if start < at {
+		lo, hi, sign = start, at, 1 // back: those in (start, at] return
+	}
+	if _, err := tx.Exec(`UPDATE feeds SET unread = unread + ?3 *
+		(SELECT COUNT(*) FROM items WHERE feed_id = feeds.id AND read = 0 AND published > ?1 AND published <= ?2)
+		WHERE id IN (SELECT feed_id FROM items WHERE read = 0 AND published > ?1 AND published <= ?2)`,
+		lo, hi, sign); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE unread_since SET at = ?`, start); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *store) maxItemID() (int64, error) {
@@ -752,8 +798,8 @@ func (s *store) maxItemID() (int64, error) {
 	return id, err
 }
 
-// feedCountsQuery lists every feed with its folder, title, items and unread ones, which the feeds keep themselves
-// (countTriggers): it never reads an item.
+// feedCountsQuery lists every feed with its folder, title, items and unread ones in the window, which the feeds keep
+// themselves (countTriggers): it never reads an item.
 const feedCountsQuery = `SELECT id, COALESCE(folder_id, 0), title, total, unread FROM feeds`
 
 // folders returns every folder, A to Z, with its unread count for its chip; every feed with its counts, for the
@@ -825,7 +871,8 @@ func (s *store) feedList(id int64) ([]feedRow, error) {
 	return fs, rows.Err()
 }
 
-// feedTotals counts every feed, every unread article, in All or not, and the feeds whose last check failed.
+// feedTotals counts every feed, every unread article in the window, in All or not, and the feeds whose last check
+// failed.
 func (s *store) feedTotals() (t totals, err error) {
 	err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(unread), 0), COALESCE(SUM(errors > 0), 0) FROM feeds`).
 		Scan(&t.Feeds, &t.Unread, &t.Failing)
