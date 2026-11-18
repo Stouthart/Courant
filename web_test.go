@@ -4,12 +4,14 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -114,6 +116,35 @@ func TestMarkFolderRead(t *testing.T) {
 	}
 	if _, unread := pageCounts(t, st, scope{folder: news.Int64}); unread != 1 {
 		t.Error("marking Music read marked News too")
+	}
+}
+
+// TestMarkFolderReadOlder checks that Mark as read stays while a folder's unread articles are all older than the
+// unread window, so no count shows them, and goes once they are read.
+func TestMarkFolderReadOlder(t *testing.T) {
+	st := newTestStore(t)
+	news := mustFolder(t, st, "News")
+	st.addItems(mustFeed(t, st, news, "https://example.com/n"),
+		[]newItem{{GUID: "n", Title: "N", Link: "https://example.com/n1", Published: 1000}})
+	if err := st.moveUnreadWindow(2000); err != nil { // the article is older than the window
+		t.Fatal(err)
+	}
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	if page := get("/feeds"); strings.Contains(page, "1 unread") || !strings.Contains(page, ">Mark as read<") {
+		t.Fatal("the Feeds page counts the older article, or has no Mark as read for it")
+	}
+	maxID, _ := st.maxItemID()
+	form := fmt.Sprintf("folder=%d&max=%d", news.Int64, maxID)
+	r := httptest.NewRequest(http.MethodPost, "/read-all", strings.NewReader(form))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if strings.Contains(get("/feeds"), ">Mark as read<") {
+		t.Error("Mark as read stayed once the folder was read")
 	}
 }
 
@@ -257,6 +288,71 @@ func TestSaveFeedDuringCheck(t *testing.T) {
 	}
 }
 
+// TestAccessKeys checks the keyboard on every kind of page: each key once, on the link or button already there for
+// it; K and J on the chips either side of the current one, All first, Favourites before it, a feed's folder its own;
+// N and P on the pager.
+func TestAccessKeys(t *testing.T) {
+	st := newTestStore(t)
+	m := mustFeed(t, st, mustFolder(t, st, "Music"), "https://example.com/m")
+	n := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/n")
+	var items []newItem
+	for k := range pageSize + 5 {
+		items = append(items, newItem{GUID: fmt.Sprint(k), Title: "T", Link: fmt.Sprint("https://example.com/", k),
+			Published: int64(1000 + k)})
+	}
+	st.addItems(n, items)
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	tag := regexp.MustCompile(`<(?:a|button)\b[^>]*\baccesskey="([^"]*)"[^>]*>`)
+	href := regexp.MustCompile(`\bhref="([^"]*)"`)
+	keys := func(page string) string { // key>where, in page order: a link's address without its query, "" for a button
+		var out []string
+		for _, k := range tag.FindAllStringSubmatch(page, -1) {
+			where := ""
+			if a := href.FindStringSubmatch(k[0]); a != nil {
+				where, _, _ = strings.Cut(html.UnescapeString(a[1]), "?")
+			}
+			out = append(out, k[1]+">"+where)
+		}
+		return strings.Join(out, " ")
+	}
+	at := func(page, pattern string) string { // the first address matching pattern's group, unescaped
+		t.Helper()
+		a := regexp.MustCompile(pattern).FindStringSubmatch(page)
+		if a == nil {
+			t.Fatalf("no %s", pattern)
+		}
+		return html.UnescapeString(a[1])
+	}
+	news := get("/news")
+	older, src := at(news, `href="([^"]+)" accesskey="n"`), at(news, `class="src" href="([^"]+)"`) // a feed's page
+	header := "a>/ s>/search r> ,>/settings f>/favourites "
+	for path, want := range map[string]string{
+		"/":                         header + "k>/music n>/",
+		"/music":                    header + "j>/ k>/news",
+		"/news":                     header + "j>/music n>/news",
+		older:                       header + "j>/music p>/news",
+		src:                         header + "j>/music n>" + src,
+		"/favourites":               header + "k>/",
+		"/search?q=t":               "a>/ s>/ r> ,>/settings n>/search",
+		"/settings":                 "a>/",
+		"/feeds":                    ",>/settings a>/", // the back arrow, then the heading
+		fmt.Sprintf("/feeds/%d", m): "a>/",
+	} {
+		if got := keys(get(path)); got != want {
+			t.Errorf("%s: keys %q, want %q", path, got, want)
+		}
+	}
+}
+
 // TestSettingsFeedsCard checks the way to Feeds: not in the article header any more, but on Settings' Feeds card,
 // whose button phones don't get, with the totals and the failing feeds counted only when there are any.
 func TestSettingsFeedsCard(t *testing.T) {
@@ -289,7 +385,7 @@ func TestSettingsFeedsCard(t *testing.T) {
 	if !strings.Contains(get("/settings"), `<span class="err">1 failing</span>`) {
 		t.Error("Settings doesn't count the failing feed")
 	}
-	if feeds := get("/feeds"); !strings.Contains(feeds, `href="/settings" title="Settings"`) {
+	if feeds := get("/feeds"); !strings.Contains(feeds, `href="/settings" accesskey=","`) {
 		t.Error("the Feeds page's back arrow doesn't lead to Settings")
 	}
 }

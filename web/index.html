@@ -2,27 +2,34 @@
 <header class="bar"><div class="in">
 <h1>{{template "trail" .}}<span class="title">{{.Title}}</span>{{with .Unread}}<span class="count">{{num .}}</span>{{end}}</h1>
 <div class="actions">
-<form method="post" action="/refresh"><input type="hidden" name="back" value="{{.Path}}"><button class="icon" title="Refresh" aria-label="Refresh">{{template "i-refresh"}}</button></form>
-<a class="icon" href="/settings" title="Settings" aria-label="Settings">{{template "i-settings"}}</a>
+{{if .Search}}<a class="icon on" href="{{.Close}}" accesskey="s" title="Close search · ⌃⌥S" aria-label="Close search">{{template "i-search"}}</a>{{else}}<a class="icon" href="/search?{{with .Folder}}folder={{.}}&amp;{{end}}back={{.Here}}" accesskey="s" title="Search · ⌃⌥S" aria-label="Search">{{template "i-search"}}</a>{{end}}
+<form method="post" action="/refresh"><input type="hidden" name="back" value="{{.Path}}"><button class="icon" accesskey="r" title="Refresh · ⌃⌥R" aria-label="Refresh">{{template "i-refresh"}}</button></form>
+<a class="icon" href="/settings" accesskey="," title="Settings · ⌃⌥," aria-label="Settings">{{template "i-settings"}}</a>
 </div>
-<nav class="chips">
-<a class="chip heart{{if .Favourites}} on{{end}}"{{if .Favourites}} aria-current="page"{{end}} href="/favourites" title="Favourites" aria-label="Favourites">{{if .Favourites}}{{template "i-heart-on"}}{{else}}{{template "i-heart"}}{{end}}</a>
-<a class="chip{{if and (eq .Folder 0) (not .Favourites)}} on{{end}}"{{if and (eq .Folder 0) (not .Favourites)}} aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/">All{{with .Total}}<span>{{num .}}</span>{{end}}</a>
-{{range .Folders}}<a class="chip{{if eq .ID $.Folder}} on{{end}}"{{if eq .ID $.Folder}} aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}">{{.Name}}{{with .Unread}}<span>{{num .}}</span>{{end}}</a>
+{{if .Search}}<form class="find" method="get" action="/search" role="search">{{with .Back}}<input type="hidden" name="back" value="{{.}}">{{end}}
+<input type="search" name="q" value="{{.Query}}" maxlength="200" placeholder="Search" aria-label="Search words"{{if not .Query}} autofocus{{end}}>
+<select name="folder" aria-label="Folder"><option value="0">All folders</option>
+{{range .Folders}}<option value="{{.ID}}"{{if eq .ID $.Folder}} selected{{end}}>{{.Name}}</option>
+{{end}}</select>
+</form>
+{{else}}<nav class="chips">
+<a class="chip heart{{if .Favourites}} on{{end}}"{{if .Favourites}} aria-current="page"{{end}} href="/favourites" accesskey="f" title="Favourites · ⌃⌥F" aria-label="Favourites">{{if .Favourites}}{{template "i-heart-on"}}{{else}}{{template "i-heart"}}{{end}}</a>
+<a class="chip{{if and (eq .Folder 0) (not .Favourites)}} on{{end}}"{{if and (eq .Folder 0) (not .Favourites)}} aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/"{{if eq .NextChip "/"}} accesskey="k"{{else if eq .PrevChip "/"}} accesskey="j"{{end}}>All{{with .Total}}<span>{{num .}}</span>{{end}}</a>
+{{range .Folders}}<a class="chip{{if eq .ID $.Folder}} on{{end}}"{{if eq .ID $.Folder}} aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}"{{if eq (printf "/%s" .Slug) $.NextChip}} accesskey="k"{{else if eq (printf "/%s" .Slug) $.PrevChip}} accesskey="j"{{end}}>{{.Name}}{{with .Unread}}<span>{{num .}}</span>{{end}}</a>
 {{end}}</nav>
-</div></header>
+{{end}}</div></header>
 <main class="grid">
 {{range .Cards}}<article id="c{{.ID}}" class="card{{if .Read}} read{{end}}">
 {{if .Image}}<img src="{{.Image}}" alt="" loading="lazy" decoding="async">{{end}}
 <div class="text"><h2><a class="open" href="/read/{{.ID}}">{{.Title}}</a></h2><p class="meta"><button class="fav{{if .Favourite}} on{{end}}" form="fav" formaction="/favourites/{{.ID}}" name="on" value="{{if .Favourite}}0{{else}}1{{end}}" aria-label="Favourite {{.Title}}" aria-pressed="{{.Favourite}}" title="{{if .Favourite}}Remove from Favourites{{else}}Add to Favourites{{end}}"></button><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
 </article>
-{{else}}<p class="empty">{{if .HideRead}}No unread articles.{{else}}No articles.{{end}}</p>
+{{else}}{{if .Search}}{{with .Query}}<p class="empty">No articles match.</p>{{end}}{{else}}<p class="empty">{{if .HideRead}}No unread articles.{{else}}No articles.{{end}}</p>{{end}}
 {{end}}</main>
 <form id="fav" method="post" hidden><input type="hidden" name="back" value="{{.Here}}"></form>
 {{if or .Newer .Older}}<nav class="pager" aria-label="Pages">
-{{with .Newer}}<a class="icon" href="{{.}}" title="Newer" aria-label="Newer">{{template "i-prev"}}</a>{{else}}<span class="icon off"></span>{{end}}
+{{with .Newer}}<a class="icon" href="{{.}}" accesskey="p" title="Newer · ⌃⌥P" aria-label="Newer">{{template "i-prev"}}</a>{{else}}<span class="icon off"></span>{{end}}
 <span class="meta">{{num .From}}–{{num .To}} of {{num .Count}}</span>
-{{with .Older}}<a class="icon" href="{{.}}" title="Older" aria-label="Older">{{template "i-next"}}</a>{{else}}<span class="icon off"></span>{{end}}
+{{with .Older}}<a class="icon" href="{{.}}" accesskey="n" title="Older · ⌃⌥N" aria-label="Older">{{template "i-next"}}</a>{{else}}<span class="icon off"></span>{{end}}
 </nav>{{end}}
 </body>
 </html>

@@ -681,6 +681,8 @@ func TestQueryPlans(t *testing.T) {
 		{"a folder", scope{folder: 1}, "INDEX items_feed_newest (feed_id=? AND published<?)"},
 		{"a feed", scope{feed: 1}, "INDEX items_feed_newest (feed_id=? AND published<?)"},
 		{"Favourites", scope{favourites: true}, "INDEX items_favourite"},
+		{"a search", scope{search: `"synth"*`}, "SCAN items_fts VIRTUAL TABLE INDEX"},
+		{"a search with many finds", scope{search: `"synth"*`, walk: true}, "INDEX items_newest"},
 		{"All, unread only", scope{unread: true}, "INDEX items_unread_newest"},
 		{"a folder, unread only", scope{folder: 1, unread: true},
 			"INDEX items_feed_unread_newest (feed_id=? AND published>? AND published<?)"},
@@ -978,6 +980,9 @@ func TestSkippedItemsUseNoID(t *testing.T) {
 // ones sees it: the unread-only indexes find the one at once.
 func BenchmarkUnreadPage(b *testing.B) {
 	st, err := openStore(filepath.Join(b.TempDir(), "courant.db"))
+	if err == nil { // its items are dated 1970, as newTestStore's
+		err = st.moveUnreadWindow(math.MinInt64)
+	}
 	if err != nil {
 		b.Fatal(err)
 	}

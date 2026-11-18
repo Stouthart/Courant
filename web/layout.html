@@ -20,8 +20,10 @@
 {{end}}
 
 {{/* The breadcrumb before a page's own name in its heading, as in its tab title: Courant in green on every screen,
-   the page above it (a feed's folder, Feeds above a feed) only from two columns up, as a phone has the chip. */}}
-{{define "trail"}}<span class="trail"><a class="brand" href="/">Courant</a> ›{{with .Parent}}<span class="wide"> {{.}} ›</span>{{end}}</span>{{end}}
+   the page above it (a feed's folder, Feeds above a feed) only from two columns up, as a phone has the chip.
+   Keyboard: each key sits on the link or button already there for it (accesskey: ⌃⌥ and the key on a Mac, Alt on
+   Windows), Courant's A for All on every page; the tooltips that are there name theirs. */}}
+{{define "trail"}}<a class="brand" href="/" accesskey="a">Courant</a><span class="sep">&nbsp;›</span>{{with .Parent}}<span class="sep wide">&nbsp;{{.}}&nbsp;›</span>{{end}}{{end}}
 
 {{define "notes"}}{{with .Note}}<p class="note" role="status">{{.}}</p>
 {{end}}{{with .Err}}<p class="note err" role="alert">{{.}}</p>

@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -98,5 +103,78 @@ func TestFeedLinksEscapedURL(t *testing.T) {
 	got := feedLinks([]byte(`<link rel="alternate" type="application/rss+xml" href="/feed?a=1&amp;b=2">`), base)
 	if len(got) != 1 || got[0].URL != "https://example.com/feed?a=1&b=2" {
 		t.Fatalf("feedLinks = %+v", got)
+	}
+}
+
+// TestCheckHints checks the schedule against the server's hints: never before its Retry-After or max-age, whatever
+// the jitter, yet within the caps, failing or not; and an RSS <ttl> that keeps holding while the server answers
+// 304 Not Modified. Each schedule is drawn 20 times, so jitter that undercuts a hint or overshoots a cap shows.
+func TestCheckHints(t *testing.T) {
+	st := newTestStore(t)
+	var unchanged atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/max-age":
+			rw.Header().Set("Cache-Control", "max-age=7200")
+		case "/forever":
+			rw.Header().Set("Cache-Control", "max-age=31536000")
+		case "/retry":
+			rw.Header().Set("Retry-After", "7200")
+			rw.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case "/ttl":
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				unchanged.Add(1)
+				rw.WriteHeader(http.StatusNotModified)
+				return
+			}
+			rw.Header().Set("ETag", `"v1"`)
+			io.WriteString(rw, `<rss version="2.0"><channel><title>Feed</title><ttl>180</ttl></channel></rss>`)
+			return
+		}
+		io.WriteString(rw, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	folder := mustFolder(t, st, "News")
+	check := func(id int64, manual bool) feed { // the feed as the check left it
+		t.Helper()
+		fd, err := st.getFeed(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.check(fd, manual)
+		if fd, err = st.getFeed(id); err != nil {
+			t.Fatal(err)
+		}
+		return fd
+	}
+	for _, c := range []struct {
+		path       string
+		floor, cap time.Duration
+	}{
+		{"/max-age", 2 * time.Hour, maxInterval},
+		{"/forever", maxInterval, maxInterval},
+		{"/retry", 2 * time.Hour, maxBackoff}, // while the backoff doubles past the cap
+	} {
+		id := mustFeed(t, st, folder, server.URL+c.path)
+		for range 20 {
+			before := time.Now().Unix()
+			fd := check(id, true) // a manual check keeps the interval, so each draw is the same schedule
+			lo, hi := before+int64(c.floor/time.Second), time.Now().Unix()+int64(c.cap/time.Second)
+			if fd.NextCheck < lo || fd.NextCheck > hi {
+				t.Fatalf("%s: next check in %d s, want %d to %d", c.path, fd.NextCheck-before, lo-before, hi-before)
+			}
+		}
+	}
+	id := mustFeed(t, st, folder, server.URL+"/ttl")
+	for range 2 {
+		if fd := check(id, false); fd.Interval < 3*3600 {
+			t.Fatalf("interval %d s, below the feed's ttl of 3 hours", fd.Interval)
+		}
+	}
+	if unchanged.Load() != 1 {
+		t.Fatalf("%d answers of 304, want 1", unchanged.Load())
 	}
 }

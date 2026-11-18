@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,6 +135,8 @@ type scope struct {
 	folder, feed int64
 	favourites   bool
 	unread       bool
+	search       string // an FTS5 query (ftsQuery): the items it finds, in folder if one is given
+	walk         bool   // a search with many finds: walk the newest, keeping the finds, rather than sort them all
 }
 
 // feedName is a feed as its address and the counts need it: its items and the unread ones among them.
@@ -152,11 +155,13 @@ type folder struct {
 }
 
 // feedRow is a feed as the feeds page shows it; FolderID is 0 for none. Path is its article page, set by the web side.
+// Unread counts the window's unread items; HasUnread is true while any item is unread, older ones too.
 type feedRow struct {
 	ID, FolderID                              int64
 	Folder, Title, URL, Site, LastError, Path string
 	Interval, Next, LastOK                    int64
 	Errors, Unread                            int
+	HasUnread                                 bool
 }
 
 // folderRow is a folder as the feeds page lists it.
@@ -270,8 +275,16 @@ func migrate(db *sql.DB) error {
 	if err := autoincrementSubscriptions(db); err != nil {
 		return err
 	}
-	// One article per link in a feed, as some feeds give one article several guids (BBC: …#2, …#8). Copies stored
-	// before that rule go, once: the oldest stays, read if any copy was, and a favourite if any copy was.
+	if err := linkRule(db); err != nil {
+		return err
+	}
+	return addSearch(db)
+}
+
+// linkRule makes one article per link in a feed, as some feeds give one article several guids (BBC: …#2, …#8).
+// Copies stored before that rule go, once: the oldest stays, read if any copy was, and a favourite if any copy was.
+func linkRule(db *sql.DB) error {
+	var has bool
 	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'index' AND name = 'items_feed_link'`).
 		Scan(&has); err != nil || has {
 		return err
@@ -653,11 +666,21 @@ func (s *store) hasItem(feedID int64, guid, link string) bool {
 const shownInAll = `f.folder_id IS NULL OR f.folder_id NOT IN (SELECT id FROM folders WHERE in_all = 0)`
 
 // from is the FROM and WHERE of a scope's article queries, items i and their feeds f, with the folder or feed for
-// ?1 (0 for All and Favourites, which have no ?1). Each kind of page has its own, so SQLite picks the index that
+// ?1 (0 for All and Favourites, which have no ?1), or a search's query. Each kind of page has its own, so SQLite picks the index that
 // suits it: All walks items_newest; a folder or a feed starts from its feeds' items_feed_newest; Favourites from
 // its few in items_favourite, which SQLite has to be told, as it would rather walk items_newest.
-func (sc scope) from() (string, int64) {
+func (sc scope) from() (string, any) {
 	const join = ` JOIN feeds f ON f.id = i.feed_id WHERE `
+	if sc.search != "" { // the index's finds, newest first as anywhere; a folder by its id, a number
+		items, where := `items i`, `i.id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?1)`
+		if sc.walk {
+			items = `items i INDEXED BY items_newest`
+		}
+		if sc.folder > 0 {
+			where += ` AND f.folder_id = ` + strconv.FormatInt(sc.folder, 10)
+		}
+		return items + join + where, sc.search
+	}
 	items, feedItems, unread := `items i`, `items i`, ""
 	if sc.unread { // the same walks over the unread ones alone, which SQLite has to be told too
 		items, feedItems = `items i INDEXED BY items_unread_newest`, `items i INDEXED BY items_feed_unread_newest`
@@ -675,7 +698,7 @@ func (sc scope) from() (string, int64) {
 }
 
 // articlesQuery is the articles query for a scope, with the scope's ?1; ?2 and ?3 are the cursor, ?4 the limit.
-func articlesQuery(sc scope) (string, int64) {
+func articlesQuery(sc scope) (string, any) {
 	from, id := sc.from()
 	return `SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.image, i.published, i.read, i.favourite_at > 0
 		FROM ` + from + ` AND (i.published < ?2 OR (i.published = ?2 AND i.id < ?3))
@@ -704,8 +727,17 @@ func (s *store) articles(sc scope, beforePub, beforeID int64, limit int) ([]card
 
 // counts counts a scope's items and the unread ones among them in the window, as sums of its feeds' counts from
 // folders; only Favourites count their own, from their index. A scope that lists only those unread ones has only
-// them.
+// them. A search counts what it finds, and no unread ones: its heading has no count.
 func (s *store) counts(sc scope, fs []folder, ns []feedName) (all, unread int, err error) {
+	if sc.search != "" { // from the index alone, unless a folder needs the feeds
+		q := `SELECT COUNT(*) FROM items_fts WHERE items_fts MATCH ?1`
+		if sc.folder > 0 {
+			from, _ := sc.from()
+			q = `SELECT COUNT(*) FROM ` + from
+		}
+		err = s.ro.QueryRow(q, sc.search).Scan(&all)
+		return all, 0, err
+	}
 	if sc.favourites {
 		err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(read = 0 AND published > (SELECT at FROM unread_since)), 0)
 			FROM items WHERE favourite_at > 0`).Scan(&all, &unread)
@@ -850,7 +882,8 @@ func (s *store) folders() (fs []folder, ns []feedName, allUnread int, err error)
 // feedList returns every feed, failing ones first, then by folder and title, A to Z; or only feed id when id > 0.
 func (s *store) feedList(id int64) ([]feedRow, error) {
 	rows, err := s.ro.Query(`SELECT f.id, COALESCE(f.folder_id, 0), COALESCE(fo.name, ''), f.title, f.url, f.site,
-		  f.last_error, f.interval, f.next_check, f.last_ok, f.errors, f.unread
+		  f.last_error, f.interval, f.next_check, f.last_ok, f.errors, f.unread,
+		  EXISTS (SELECT 1 FROM items i WHERE i.feed_id = f.id AND i.read = 0)
 		FROM feeds f LEFT JOIN folders fo ON fo.id = f.folder_id
 		WHERE ?1 = 0 OR f.id = ?1
 		ORDER BY f.errors = 0, fo.name COLLATE NOCASE, f.title COLLATE NOCASE`, id)
@@ -862,7 +895,7 @@ func (s *store) feedList(id int64) ([]feedRow, error) {
 	for rows.Next() {
 		var f feedRow
 		err := rows.Scan(&f.ID, &f.FolderID, &f.Folder, &f.Title, &f.URL, &f.Site, &f.LastError, &f.Interval, &f.Next,
-			&f.LastOK, &f.Errors, &f.Unread)
+			&f.LastOK, &f.Errors, &f.Unread, &f.HasUnread)
 		if err != nil {
 			return nil, err
 		}

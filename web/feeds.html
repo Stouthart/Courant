@@ -1,6 +1,6 @@
 {{define "feeds"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<div class="lead"><a class="icon" href="/settings" title="Settings" aria-label="Back to settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Feeds</span><span class="count">{{num (len .Feeds)}}</span></h1></div>
+<div class="lead"><a class="icon" href="/settings" accesskey="," title="Settings · ⌃⌥," aria-label="Back to settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Feeds</span><span class="count">{{num (len .Feeds)}}</span></h1></div>
 </div></header>
 <main class="list">
 {{template "notes" .}}
@@ -29,7 +29,7 @@
 {{end}}{{if .ID}}<div class="folder">
 <form class="inline grow" method="post" action="/folders/{{.ID}}/rename"><input type="text" name="name" value="{{.Name}}" aria-label="Folder name" required><button class="pill">Rename</button></form>
 <form method="post" action="/folders/{{.ID}}/all"><input type="hidden" name="in" value="{{if .InAll}}0{{else}}1{{end}}"><button class="pill">{{if .InAll}}Hide from All{{else}}Show in All{{end}}</button></form>
-{{if .Unread}}<form method="post" action="/read-all"><input type="hidden" name="folder" value="{{.ID}}"><input type="hidden" name="max" value="{{$.MaxID}}"><input type="hidden" name="back" value="/feeds?msg=marked&amp;open={{.Key}}#{{.Key}}"><button class="pill">Mark as read</button></form>{{end}}
+{{if .HasUnread}}<form method="post" action="/read-all"><input type="hidden" name="folder" value="{{.ID}}"><input type="hidden" name="max" value="{{$.MaxID}}"><input type="hidden" name="back" value="/feeds?msg=marked&amp;open={{.Key}}#{{.Key}}"><button class="pill">Mark as read</button></form>{{end}}
 </div>
 {{end}}</details>
 {{end}}<section class="section" id="opml">

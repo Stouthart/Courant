@@ -57,6 +57,7 @@ type group struct {
 	InAll                  bool  // false: its articles are left out of All
 	Feeds                  []feedRow
 	Count, Unread, Failing int
+	HasUnread              bool // any of its feeds has an unread article, older ones too: Mark as read shows
 }
 
 // groupKey names a folder's group: folder-<id>, or no-folder.
@@ -104,6 +105,7 @@ func (w *web) feedsPage(r *http.Request) (page, error) {
 		g := group{Key: groupKey(id), Name: name, ID: id, InAll: inAll, Feeds: byFolder[id], Count: len(byFolder[id])}
 		for _, f := range g.Feeds {
 			g.Unread += f.Unread
+			g.HasUnread = g.HasUnread || f.HasUnread
 			if f.Errors > 0 {
 				g.Failing++
 			}

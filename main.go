@@ -17,7 +17,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "1.2"
+const version = "1.3"
 
 func main() {
 	addr := flag.String("addr", ":8843", "listen `address`")
@@ -57,6 +57,7 @@ func main() {
 		Addr:              *addr,
 		Handler:           newWeb(st, f, bk).routes(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Minute, // a request, body included: a slow one can't hold a connection
 		WriteTimeout:      time.Minute, // Refresh waits up to refreshWait for a pass
 		IdleTimeout:       2 * time.Minute,
 	}

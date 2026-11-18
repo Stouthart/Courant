@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +51,11 @@ type page struct {
 	Feed       int64  // the one feed shown, or 0
 	Favourites bool   // the Favourites page
 	HideRead   bool   // the device hides read articles (Settings), and this page leaves them out
+	Search     bool   // the search page; Folder is the folder it searches, 0 for all
+	Query      string // its words, as typed
+	Close      string // where its magnifier closes it to: the folder it searches, or All
+	NextChip   string // the chips either side of this page's, for the keys K and J (neighbours); "" for none
+	PrevChip   string
 	Here       string // this page's address, with its cursor, for the hearts on its cards to come back to
 	Folders    []folder
 	Total      int
@@ -72,7 +78,7 @@ type page struct {
 	Err        string   // what went wrong with a form
 	Groups     []group  // the feeds page's folders with their feeds
 	Open       string   // the group to show open, from ?open=
-	Back       string   // where an edit page's back arrow goes
+	Back       string   // where an edit page's back arrow goes, or the page a search was opened on
 	Totals     totals   // the Settings page's Feeds card
 }
 
@@ -105,6 +111,7 @@ func (w *web) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", w.index)
 	mux.HandleFunc("GET /favourites", w.index)
+	mux.HandleFunc("GET /search", w.index)
 	mux.HandleFunc("GET /{slug}", w.index)        // a folder; the fixed paths below are more specific and win
 	mux.HandleFunc("GET /{slug}/{feed}", w.index) // one feed of a folder, or of /all for a feed in none
 	mux.HandleFunc("GET /read/{id}", w.read)
@@ -177,6 +184,52 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	var sc scope
 	if r.URL.Path == "/favourites" {
 		sc.favourites, p.Favourites, p.Title, p.Path = true, true, "Favourites", "/favourites"
+	} else if r.URL.Path == "/search" {
+		// Its words and folder in the address, so Back and a bookmark keep them; a folder that's gone, or a number
+		// that isn't one, searches them all.
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		if strings.ContainsRune(q, 0) { // FTS5 ends a quoted term at a NUL: "unterminated string"
+			http.Error(rw, "Bad search.", http.StatusBadRequest)
+			return
+		}
+		if n := 0; len(q) > searchChars { // its first searchChars characters, as the field takes
+			for i := range q {
+				if n == searchChars {
+					q = strings.TrimSpace(q[:i])
+					break
+				}
+				n++
+			}
+		}
+		fid, _ := strconv.ParseInt(r.URL.Query().Get("folder"), 10, 64)
+		if !slices.ContainsFunc(p.Folders, func(f folder) bool { return f.ID == fid }) {
+			fid = 0
+		}
+		p.Search, p.Query, p.Folder, p.Title, p.Path, p.Close = true, q, fid, "Search", "/search", "/"
+		for _, fo := range p.Folders {
+			if fo.ID == fid {
+				p.Close = "/" + fo.Slug
+			}
+		}
+		v := url.Values{}
+		if q != "" {
+			v.Set("q", q)
+		}
+		if fid > 0 {
+			v.Set("folder", strconv.FormatInt(fid, 10))
+		}
+		if r.URL.Query().Has("back") { // the page the magnifier was tapped on: closing goes back there, not to the folder
+			p.Back = back(r)
+			p.Close = p.Back
+			v.Set("back", p.Back)
+		}
+		if len(v) > 0 {
+			p.Path += "?" + v.Encode()
+		}
+		if sc.search, sc.folder = ftsQuery(q), fid; sc.search == "" { // no words yet: the search bar alone
+			w.render(rw, r, "index", p)
+			return
+		}
 	} else if s := r.PathValue("slug"); s != "" {
 		want, feedSlug := slug(s), r.PathValue("feed")
 		found := want == "all" && feedSlug != "" // /all only holds the feeds in no folder
@@ -211,12 +264,17 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A device that hides read articles has them left out of every page but Favourites, where nearly all are read.
-	sc.unread = !sc.favourites && hideRead(r)
+	p.NextChip, p.PrevChip = neighbours(p.Folders, p.Folder, p.Favourites)
+	// A device that hides read articles has them left out of every page but Favourites, where nearly all are read,
+	// and a search, which looks for read ones too.
+	sc.unread = !sc.favourites && !p.Search && hideRead(r)
 	p.HideRead = sc.unread
 	if p.Count, p.Unread, err = w.st.counts(sc, p.Folders, names); err != nil {
 		w.fail(rw, err)
 		return
+	}
+	if p.Search { // many finds: walking the newest finds a page sooner than sorting them all (walk)
+		sc.walk = manyFinds(p.Count, names)
 	}
 	if p.Cards, err = w.st.articles(sc, pub, id, pageSize+1); err != nil {
 		w.fail(rw, err)
@@ -233,7 +291,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	}
 	if len(p.Cards) > pageSize {
 		last := p.Cards[pageSize-1]
-		p.Older = fmt.Sprintf("%s?before=%d-%d", p.Path, last.Published, last.ID)
+		p.Older = pageAt(p.Path, last.Published, last.ID)
 		p.Cards = p.Cards[:pageSize]
 	}
 	// Where this page sits: the items before the cursor are the pages before it.
@@ -250,7 +308,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		if offset > pageSize { // the page before starts after the item at offset-pageSize-1
 			switch cp, ci, err := w.st.cursorAt(sc, offset-pageSize-1); {
 			case err == nil:
-				p.Newer = fmt.Sprintf("%s?before=%d-%d", p.Path, cp, ci)
+				p.Newer = pageAt(p.Path, cp, ci)
 			case !errors.Is(err, sql.ErrNoRows):
 				w.fail(rw, err)
 				return
@@ -258,6 +316,54 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.render(rw, r, "index", p)
+}
+
+// manyFinds tells whether a search finds so many that walking the articles newest first, until a page of finds,
+// beats sorting all the finds: from about √(4 × all). Sorting costs each find a look-up, so a page of 61 costs
+// as many as there are finds; a walk passes about 61 × all ÷ finds articles, each much cheaper. Measured on the
+// router, of 6,763 articles: eindhoven's 117 finds take 5.3 ms either way; iphone's 209 sorted 7.4 ms, walked 4.9;
+// de's 3,740 sorted 70 ms, walked 11; synth's 46 sorted 3 ms, walked 9.
+func manyFinds(finds int, ns []feedName) bool {
+	all := 0
+	for _, n := range ns {
+		all += n.All
+	}
+	return finds*finds > 4*all
+}
+
+// neighbours are the addresses of the chips either side of the current one, for the keys K and J, as they sit on the
+// keyboard (J the one to the left): All, then the folders as they line up, the folder of a feed's page counting as its
+// own; from Favourites, before All, All is next. "" past either end.
+func neighbours(fs []folder, id int64, favourites bool) (next, prev string) {
+	i := 0 // All's place
+	if favourites {
+		i = -1
+	} else if id > 0 {
+		i = slices.IndexFunc(fs, func(f folder) bool { return f.ID == id }) + 1
+	}
+	at := func(j int) string {
+		if j == 0 {
+			return "/"
+		}
+		return "/" + fs[j-1].Slug
+	}
+	if i < len(fs) {
+		next = at(i + 1)
+	}
+	if i > 0 {
+		prev = at(i - 1)
+	}
+	return next, prev
+}
+
+// pageAt is the address of a page of articles that starts after the (published, id) cursor: path, which may have
+// a query of its own (a search's), with before= added.
+func pageAt(path string, pub, id int64) string {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return fmt.Sprintf("%s%sbefore=%d-%d", path, sep, pub, id)
 }
 
 // favourite makes an article one of the favourites (on=1) or takes it out (on=0), then shows the page it was on, at
@@ -389,7 +495,7 @@ func theme(r *http.Request) string {
 
 // reserved are the first path segments Courant uses itself, so no folder gets one as its address.
 var reserved = map[string]bool{
-	"all": true, "favourites": true, "feeds": true, "folders": true, "read": true, "read-all": true, "refresh": true, "settings": true,
+	"all": true, "favourites": true, "feeds": true, "folders": true, "read": true, "read-all": true, "refresh": true, "search": true, "settings": true,
 	"static": true,
 }
 

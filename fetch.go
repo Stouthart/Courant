@@ -253,47 +253,52 @@ func (f *fetcher) pass(manual bool) {
 }
 
 // check updates one feed and schedules its next check: sooner when it had news, later when it didn't,
-// and backing off while it fails. The server's own hints are a floor. A manual check (Refresh, Check now) can
-// shorten the interval but never stretches it: finding nothing minutes after the last check says nothing about
-// how often the feed posts.
+// and backing off while it fails. The server's own hint (Retry-After, max-age) is a floor, applied after the
+// jitter, so a check never comes before the server asked, within the caps (maxInterval, maxBackoff), which keep a
+// CDN that says a day, or a year, from stalling a feed. An RSS <ttl>, read with a feed's new content, is the least
+// its interval drops to: the interval only grows while the feed is unchanged, so the ttl holds then too. A manual
+// check (Refresh, Check now) can shorten the interval but never stretches it: finding nothing minutes after the
+// last check says nothing about how often the feed posts.
 func (f *fetcher) check(fd feed, manual bool) (int, error) {
 	if f.ctx.Err() != nil {
 		return 0, f.ctx.Err()
 	}
 	start := time.Now()
-	n, hint, err := f.update(&fd, start)
+	n, hint, ttl, err := f.update(&fd, start)
 	if f.ctx.Err() != nil {
 		return 0, f.ctx.Err() // shutting down: leave the schedule as it was
 	}
 	ival := time.Duration(fd.Interval) * time.Second
-	var wait time.Duration
+	var wait, limit time.Duration
 	if err != nil {
 		fd.Errors++
 		fd.LastError = err.Error()
-		wait = min(max(ival<<min(fd.Errors, 10), hint), maxBackoff)
+		wait, limit = ival<<min(fd.Errors, 10), maxBackoff
 	} else {
 		if n > 0 {
 			ival = max(ival/2, minInterval)
 		} else if !manual {
 			ival = min(ival*3/2, maxInterval)
 		}
+		ival = min(max(ival, ttl), maxInterval)
 		fd.Interval = int64(ival / time.Second)
 		fd.Errors, fd.LastError, fd.LastOK = 0, "", start.Unix()
-		wait = min(max(ival, hint), maxInterval)
+		wait, limit = ival, maxInterval
 	}
 	wait += time.Duration((rand.Float64()*0.2 - 0.1) * float64(wait)) // ±10 %, so feeds don't move in lockstep
+	wait = min(max(wait, hint), limit)
 	if err := f.st.saveFeed(fd, start.Add(wait).Unix()); err != nil {
 		log.Print(err)
 	}
 	return n, err
 }
 
-// update fetches one feed and stores its new items. It returns how many were new and the server's
-// hint for the earliest next check.
-func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, error) {
+// update fetches one feed and stores its new items. It returns how many were new, the server's hint for the
+// earliest next check, and the feed's RSS <ttl> when its content changed (else 0).
+func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, time.Duration, error) {
 	req, err := http.NewRequestWithContext(f.ctx, http.MethodGet, fd.URL, nil)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", accept)
@@ -320,7 +325,7 @@ func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, 0, bare(err)
+		return 0, 0, 0, bare(err)
 	}
 	defer resp.Body.Close()
 
@@ -331,40 +336,40 @@ func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, error) {
 		if permanent {
 			fd.URL = resp.Request.URL.String()
 		}
-		return 0, hint, nil
+		return 0, hint, 0, nil
 	default:
-		return 0, hint, &statusError{resp.StatusCode, resp.Status}
+		return 0, hint, 0, &statusError{resp.StatusCode, resp.Status}
 	}
 
 	body, err := readBody(resp.Body)
 	if err != nil {
-		return 0, hint, err
+		return 0, hint, 0, err
 	}
 	h := fnv.New64a()
 	h.Write(body)
 	sum := int64(h.Sum64())
-	n := 0
+	n, ttl := 0, time.Duration(0)
 	if sum != fd.Hash { // a server without ETag or Last-Modified still sends the same bytes
 		parsed, err := gofeed.NewParser().Parse(bytes.NewReader(body))
 		if err != nil {
 			mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-			return 0, hint, fmt.Errorf("not a feed (%s)", cmp.Or(mt, "no content type"))
+			return 0, hint, 0, fmt.Errorf("not a feed (%s)", cmp.Or(mt, "no content type"))
 		}
 		items := convert(parsed, resp.Request.URL, now)
 		f.pageImages(fd.ID, items)
 		n, err = f.st.addItems(fd.ID, items)
 		if err != nil {
-			return 0, hint, err
+			return 0, hint, 0, err
 		}
 		fd.Hash = sum
-		hint = max(hint, ttlHint(body))
+		ttl = ttlHint(body)
 	}
 	// Only a body that parsed updates these, so a broken feed isn't later mistaken for an unchanged one.
 	if permanent {
 		fd.URL = resp.Request.URL.String()
 	}
 	fd.ETag, fd.Modified = resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
-	return n, hint, nil
+	return n, hint, ttl, nil
 }
 
 // serverHint reads how long the server asks to be left alone: Retry-After or Cache-Control max-age.

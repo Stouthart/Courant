@@ -1,8 +1,15 @@
-<!-- 1.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 1.3 - November 2026
+
+- **Search:** a magnifier beside Refresh and Settings opens a search bar in place of the chips, with the words and a folder (**All folders** to start, or the folder you were in); Enter searches. The magnifier shows as chosen meanwhile; a second tap closes the search, back to the page you opened it on. It finds articles by every word of their title and summary, as the beginnings of words (`synth` finds Synthtopia), accents aside (`een` finds één), or as a phrase in quotes; read articles and folders left out of All too, newest first, as cards with their hearts and the pager. The words and the folder stay in the address, so Back and a bookmark keep them.
+- **Keyboard:** ⌃⌥ and a key on a Mac: **J** / **K** previous and next folder, **N** / **P** older and newer page, **A** All, **F** Favourites, **S** Search (again: close it), **R** Refresh, **,** Settings. Still no JavaScript: they're the browser's access keys. The icons' tooltips show them.
+- **Narrow screens:** in the heading, **Courant** gives way first, down to **C…**, so the page's own name stays whole as long as it can.
+- **Sturdier:** a search looks for its first 20 words and keeps its first 200 characters, so a very long one can't slow Courant down; a request that takes more than a minute to send is dropped. A feed is never checked sooner than its server asks, and its RSS `<ttl>` keeps holding while the feed is unchanged. **Mark as read** shows for a folder whose unread articles are all older than a day too. A feed or folder name without spaces wraps on the Feeds page, and a search with a NUL character is refused rather than failing.
 
 ## 1.2 - November 2026
 
