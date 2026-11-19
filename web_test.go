@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -145,6 +147,78 @@ func TestMarkFolderReadOlder(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), r)
 	if strings.Contains(get("/feeds"), ">Mark as read<") {
 		t.Error("Mark as read stayed once the folder was read")
+	}
+}
+
+// TestRefreshFolder checks that Refresh makes due only the working feeds of the folder the page is in, and every
+// folder's from All; its form names the folder on a folder's page, a feed's and a search in one, and no other; a
+// bad folder is refused.
+func TestRefreshFolder(t *testing.T) {
+	st := newTestStore(t)
+	music, news := mustFolder(t, st, "Music"), mustFolder(t, st, "News")
+	m := mustFeed(t, st, music, "https://example.com/m")
+	failing := mustFeed(t, st, music, "https://example.com/f")
+	n := mustFeed(t, st, news, "https://example.com/n")
+	if _, err := st.db.Exec(`UPDATE feeds SET next_check = 9999999999, errors = CASE WHEN id = ? THEN 1 ELSE 0 END`, failing); err != nil {
+		t.Fatal(err)
+	}
+	due := func() (ids []int64) {
+		rows, err := st.db.Query(`SELECT id FROM feeds WHERE next_check = 0 ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	if err := st.refreshFolder(music.Int64); err != nil {
+		t.Fatal(err)
+	}
+	if got := due(); !slices.Equal(got, []int64{m}) {
+		t.Errorf("refreshing Music made due %v, want only its working feed %d", got, m)
+	}
+	if err := st.refreshFolder(0); err != nil {
+		t.Fatal(err)
+	}
+	if got := due(); !slices.Equal(got, []int64{m, n}) {
+		t.Errorf("refreshing every folder made due %v, want the working feeds %d and %d", got, m, n)
+	}
+
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	field := fmt.Sprintf(`<input type="hidden" name="folder" value="%d"><button class="icon" accesskey="r"`, music.Int64)
+	for path, want := range map[string]bool{"/music": true, fmt.Sprintf("/search?q=x&folder=%d", music.Int64): true,
+		"/": false, "/favourites": false, "/search?q=x": false} {
+		if page := get(path); strings.Contains(page, field) != want || !strings.Contains(page, `action="/refresh"`) {
+			t.Errorf("%s: Refresh's form names Music: %v, want %v", path, !want, want)
+		}
+	}
+	src := regexp.MustCompile(`class="src" href="([^"]+)"`)
+	st.addItems(m, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: 1000}})
+	if a := src.FindStringSubmatch(get("/music")); a == nil || !strings.Contains(get(a[1]), field) {
+		t.Error("a feed's page doesn't refresh its folder")
+	}
+	for _, bad := range []string{"folder=x", "folder=-1"} {
+		r := httptest.NewRequest(http.MethodPost, "/refresh", strings.NewReader(bad))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", bad, rec.Code)
+		}
 	}
 }
 
@@ -349,6 +423,41 @@ func TestAccessKeys(t *testing.T) {
 	} {
 		if got := keys(get(path)); got != want {
 			t.Errorf("%s: keys %q, want %q", path, got, want)
+		}
+	}
+}
+
+// TestFailingGear checks the gear on the article pages: in the warning colour, its label naming the failing feeds, while
+// a feed is failing; plain while none is.
+func TestFailingGear(t *testing.T) {
+	st := newTestStore(t)
+	news := mustFolder(t, st, "News")
+	fid := mustFeed(t, st, news, "https://example.com/feed")
+	other := mustFeed(t, st, news, "https://example.com/other")
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	if !strings.Contains(get("/"), `<a class="icon" href="/settings" accesskey="," title="Settings · ⌃⌥," aria-label="Settings">`) {
+		t.Error("the gear isn't plain while no feed fails")
+	}
+	for n, ids := range map[string][]int64{"1 feed": {fid}, "2 feeds": {fid, other}} {
+		if _, err := st.db.Exec(`UPDATE feeds SET errors = 0`); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			if _, err := st.db.Exec(`UPDATE feeds SET errors = 1 WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := `<a class="icon warn" href="/settings" accesskey="," title="Settings · ` + n + ` failing · ⌃⌥," aria-label="Settings, ` +
+			n + ` failing">`
+		for _, path := range []string{"/", "/news", "/favourites", "/search?q=x"} {
+			if !strings.Contains(get(path), want) {
+				t.Errorf("%s: the gear doesn't show %s failing", path, n)
+			}
 		}
 	}
 }
@@ -595,5 +704,51 @@ func TestEmptyLaterPage(t *testing.T) {
 		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/news" {
 			t.Errorf("%s: %d to %q; want /news", how, rec.Code, rec.Header().Get("Location"))
 		}
+	}
+}
+
+// BenchmarkPages serves the pages as a browser gets them, gzipped, from a database about the router's size: 11
+// folders, 99 feeds and 10,000 articles over 30 days, 70 % read, a few favourites.
+func BenchmarkPages(b *testing.B) {
+	st, err := openStore(filepath.Join(b.TempDir(), "courant.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer st.close()
+	now := time.Now().Unix()
+	if _, err := st.db.Exec(fmt.Sprintf(`
+		WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i < 10)
+		INSERT INTO folders (name) SELECT 'Folder' || i FROM n;
+		WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i < 98)
+		INSERT INTO feeds (folder_id, title, url) SELECT i / 9 + 1, 'Feed' || i, 'https://example.com/f' || i FROM n;
+		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 10000)
+		INSERT INTO items (feed_id, guid, title, link, summary, image, published, read, favourite_at)
+		SELECT i %% 99 + 1, 'g' || i,
+			CASE i %% 20 WHEN 0 THEN 'Apple announces the ' WHEN 1 THEN 'De nieuwe ' ELSE 'An article about the ' END ||
+				'thing number ' || i,
+			'https://example.com/a/' || i,
+			'A summary of the article that runs on for a while, as summaries do, with a few more words, number ' || i,
+			'https://example.com/i/' || i || '.jpg',
+			%d - i * 260, i %% 10 < 7, CASE WHEN i %% 500 = 0 THEN %d ELSE 0 END
+		FROM n;`, now, now)); err != nil {
+		b.Fatal(err)
+	}
+	if err := st.moveUnreadWindow(now - 86400); err != nil {
+		b.Fatal(err)
+	}
+	h := newWeb(st, nil, &backups{st: st, dir: b.TempDir()}).routes()
+	for _, path := range []string{"/", "/folder3", "/folder3/feed27", "/favourites", "/search?q=apple", "/search?q=de",
+		"/feeds", "/settings"} {
+		b.Run(strings.NewReplacer("/", "_", "?", "_", "=", "_").Replace(path), func(b *testing.B) {
+			for b.Loop() {
+				r := httptest.NewRequest(http.MethodGet, path, nil)
+				r.Header.Set("Accept-Encoding", "gzip")
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, r)
+				if rec.Code != http.StatusOK {
+					b.Fatalf("%s: %d", path, rec.Code)
+				}
+			}
+		})
 	}
 }

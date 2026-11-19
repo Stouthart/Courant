@@ -99,7 +99,17 @@ h1 {
   white-space: nowrap;
 }
 
-h1 .brand { flex: 1 1 0; min-width: 1.75em; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
+/* Courant and the page above (a feed's folder) give way first, down to C… and M…, sharing what the page's own name
+   leaves; the › stay. */
+h1 .brand, h1 .parent {
+  flex: 1 1 0;
+  min-width: 1.75em;
+  max-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+h1 .parent { margin-left: .25em; }
 
 h1 .sep { flex: none; }
 
@@ -126,20 +136,27 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
    search, back to the folder it searches. */
 .icon.on { background: var(--chosen); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent-text); }
 
-.icon, .pill, .chip, .seg, .card, .brand { transition: color .15s, border-color .15s, filter .15s; }
+/* The gear while a feed is failing: in the colour Settings counts them in, also on hover, so the sign stays. */
+.icon.warn, .icon.warn:hover { color: var(--warning); }
+
+.icon, .pill, .chip, .seg, .card, .group, .brand { transition: color .15s, border-color .15s, filter .15s; }
 
 /* Hover only where there is a pointer: on a touch screen a tap would leave it stuck on. Text and icons turn to
-   the accent; Add and Save, already accent, and the green Courant brighten; a card gets an accent edge. */
+   the accent; Add and Save, already accent, and the green Courant brighten; a card gets an accent edge, and so does a
+   closed folder on the Feeds page (an open one has it anyway). */
 @media (hover: hover) {
   .icon:hover, .pill:hover, .chip:hover, .seg:hover { color: var(--accent-text); } /* a chip's count stays grey */
   input[type="file"]::file-selector-button:hover { color: var(--accent-text); }
   .pill.primary:hover { color: var(--on-accent); filter: brightness(1.15); }
   .pill.danger:hover { color: var(--warning); filter: brightness(1.15); }
   h1 .brand:hover { filter: brightness(1.15); }
-  .link:hover, .row .name a:hover, .card .src:hover, .group > summary:hover .gname, .group > summary:hover .chev {
+  .link:hover, .row .name a:hover, .card .src:hover, .group > summary:hover .gname {
     color: var(--accent-text);
   }
-  .card:hover { border-color: var(--accent); }
+  .card:hover, .group:hover { border-color: var(--accent); }
+  /* A card's image dims a little; a read one's stays grey and faded, and dims as well */
+  .card:hover img { filter: brightness(.8); }
+  .card.read:hover img { filter: grayscale(1) opacity(.7) brightness(.8); }
 }
 
 .i { width: 22px; height: 22px; fill: currentColor; }
@@ -311,6 +328,7 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
    image is black and white and a little faded too. */
 .card .open:visited, .card.read .open { color: var(--text2); }
 .card.read img { filter: grayscale(1) opacity(.7); }
+.card img { transition: filter .15s; }
 
 .meta { margin: 0; color: var(--text2); font-size: 13px; }
 
@@ -385,10 +403,10 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 
 .seg {
   flex: 1;
-  height: 48px;
+  height: 40px; /* as tall as the pills */
   padding: 0 6px;
   border: 1.5px solid transparent;
-  border-radius: 24px;
+  border-radius: 20px;
   background: var(--panel);
   font-size: 14px;
 }
@@ -497,8 +515,10 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 
 .group[open] > summary .chev { transform: rotate(180deg); }
 
-/* The open folder keeps its name and chevron in the accent, as a chosen chip does, not only while hovered. */
-.group[open] > summary .gname, .group[open] > summary .chev { color: var(--accent-text); }
+/* The open folder keeps its name and edge in the accent, as a chosen chip does, not only while hovered; the chevron
+   stays grey. */
+.group[open] > summary .gname { color: var(--accent-text); }
+.group[open] { border-color: var(--accent); }
 
 /* Cards stand --gap (16px, as between article cards and below the header) apart: Settings' Feeds and Appearance, a
    feed's Feed, Status and Remove, and on the feeds page the folders as one block between Add a feed and OPML. Only
@@ -542,5 +562,5 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .icon, .pill, .chip, .seg, .card, .chev, .brand, .card .fav { transition: none; }
+  .icon, .pill, .chip, .seg, .card, .group, .chev, .brand, .card .fav, .card img { transition: none; }
 }

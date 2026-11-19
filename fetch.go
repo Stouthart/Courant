@@ -148,7 +148,7 @@ func (f *fetcher) run(delay time.Duration) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
-		f.pass(false)
+		f.pass(false, 0)
 		select {
 		case <-f.ctx.Done():
 			return
@@ -163,14 +163,14 @@ func (f *fetcher) stop() {
 	f.mu.Lock()
 }
 
-// refresh makes every feed due and waits up to wait for the pass that checks them.
-func (f *fetcher) refresh(wait time.Duration) error {
-	if err := f.st.refreshAll(); err != nil {
+// refresh makes a folder's feeds due, or every folder's for 0, and waits up to wait for the pass that checks them.
+func (f *fetcher) refresh(folder int64, wait time.Duration) error {
+	if err := f.st.refreshFolder(folder); err != nil {
 		return err
 	}
 	done := make(chan struct{})
 	go func() {
-		f.pass(true)
+		f.pass(true, folder)
 		close(done)
 	}()
 	select {
@@ -180,9 +180,9 @@ func (f *fetcher) refresh(wait time.Duration) error {
 	return nil
 }
 
-// pass checks every due feed, with one queue per host so a site serving several feeds gets one request at a time.
-// manual marks a pass someone asked for with Refresh; see check.
-func (f *fetcher) pass(manual bool) {
+// pass checks the due feeds of folder, or every folder for 0, with one queue per host so a site serving several
+// feeds gets one request at a time. manual marks a pass someone asked for with Refresh; see check.
+func (f *fetcher) pass(manual bool, folder int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.ctx.Err() != nil {
@@ -190,7 +190,7 @@ func (f *fetcher) pass(manual bool) {
 	}
 	now := time.Now()
 	f.moveUnreadWindow(now)
-	due, err := f.st.dueFeeds(now.Unix())
+	due, err := f.st.dueFeeds(now.Unix(), folder)
 	if err != nil {
 		log.Print(err)
 		return
@@ -252,11 +252,12 @@ func (f *fetcher) pass(manual bool) {
 	}
 }
 
-// check updates one feed and schedules its next check: sooner when it had news, later when it didn't,
-// and backing off while it fails. The server's own hint (Retry-After, max-age) is a floor, applied after the
-// jitter, so a check never comes before the server asked, within the caps (maxInterval, maxBackoff), which keep a
-// CDN that says a day, or a year, from stalling a feed. An RSS <ttl>, read with a feed's new content, is the least
-// its interval drops to: the interval only grows while the feed is unchanged, so the ttl holds then too. A manual
+// check updates one feed and schedules its next check, counted from when the check ended: sooner when it had news,
+// later when it didn't, and backing off while it fails. The jitter only ever adds time, so no wait is shorter than
+// the interval. The server's own hint (Retry-After, max-age) is a floor, applied after the jitter, so a check never
+// comes before the server asked, within the caps (maxInterval, maxBackoff), which keep a CDN that says a day, or a
+// year, from stalling a feed. An RSS <ttl>, read with a feed's new content, is the least its interval drops to: the
+// interval only grows while the feed is unchanged, so the ttl holds then too, across restarts as well. A manual
 // check (Refresh, Check now) can shorten the interval but never stretches it: finding nothing minutes after the
 // last check says nothing about how often the feed posts.
 func (f *fetcher) check(fd feed, manual bool) (int, error) {
@@ -285,9 +286,9 @@ func (f *fetcher) check(fd feed, manual bool) (int, error) {
 		fd.Errors, fd.LastError, fd.LastOK = 0, "", start.Unix()
 		wait, limit = ival, maxInterval
 	}
-	wait += time.Duration((rand.Float64()*0.2 - 0.1) * float64(wait)) // ±10 %, so feeds don't move in lockstep
+	wait += time.Duration(rand.Float64() * 0.1 * float64(wait)) // up to 10 % more, so feeds don't move in lockstep
 	wait = min(max(wait, hint), limit)
-	if err := f.st.saveFeed(fd, start.Add(wait).Unix()); err != nil {
+	if err := f.st.saveFeed(fd, time.Now().Add(wait).Unix()); err != nil {
 		log.Print(err)
 	}
 	return n, err

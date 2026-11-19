@@ -198,8 +198,9 @@ func TestSearchPage(t *testing.T) {
 		t.Error("the empty search page isn't the bar alone, focused, with All folders")
 	}
 	if page := get("/search?q=synth", true); !strings.Contains(page, ">Synthtopia<") || !strings.Contains(page, ">Synth museum<") ||
-		strings.Contains(page, `class="count"`) || strings.Contains(page, "autofocus") || !strings.Contains(page, `value="synth"`) {
-		t.Error("searching synth: not both, the read one too, with the words kept and no count in the heading")
+		!strings.Contains(page, `<span class="title">Search</span><span class="count">2</span></h1>`) ||
+		strings.Contains(page, "autofocus") || !strings.Contains(page, `value="synth"`) {
+		t.Error("searching synth: not both, the read one too, with the words kept and the 2 finds in the heading")
 	}
 	if page := get(fmt.Sprintf("/search?q=synth&folder=%d", music.Int64), false); !strings.Contains(page, ">Synthtopia<") ||
 		strings.Contains(page, ">Synth museum<") || !strings.Contains(page, fmt.Sprintf(`<option value="%d" selected>Music</option>`, music.Int64)) {
@@ -211,8 +212,9 @@ func TestSearchPage(t *testing.T) {
 	if page := get("/search?q="+strings.Repeat("x", 300), false); !strings.Contains(page, `value="`+strings.Repeat("x", searchChars)+`" maxlength="200"`) {
 		t.Error("a search of 300 characters doesn't keep its first 200, or the field takes more")
 	}
-	if page := get("/search?q=zzz", false); !strings.Contains(page, `<p class="empty">No articles match.</p>`) {
-		t.Error(`no finds without "No articles match."`)
+	if page := get("/search?q=zzz", false); !strings.Contains(page, `<p class="empty">No articles match.</p>`) ||
+		strings.Contains(page, `class="count"`) {
+		t.Error(`no finds without "No articles match.", or with a count`)
 	}
 	rec := httptest.NewRecorder() // a NUL, which FTS5 can't take in a term, is refused, not an error page
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?q=synth%00museum", nil))

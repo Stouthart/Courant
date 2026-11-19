@@ -1,8 +1,17 @@
-<!-- 1.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 1.4 - November 2026
+
+- **Search count:** the search's heading shows how many articles it found, where other pages show their unread count.
+- **Refresh per folder:** Refresh checks the feeds of the folder you're in, and every folder's on All and Favourites, so it's done sooner.
+- **Hover:** under the pointer, a card's image dims a little, besides its blue edge. On the Feeds page a folder gets the blue edge too, and keeps it while open, with its name and arrow.
+- **Narrow screens:** the folder above a feed in the heading gives way as **Courant** does, down to its first letter, rather than pushing a long name past the edge; the **›** stay.
+- **A failing feed shows on every page:** while a feed is failing, the gear that leads to Settings turns red, orange in dark mode, and its label says how many; Settings counts them and leads on to Feeds.
+- **Sturdier:** the spread that keeps feeds from coming due together only ever adds time, so an RSS `<ttl>` is never cut short, and a feed's next check counts from the end of the last one.
 
 ## 1.3 - November 2026
 

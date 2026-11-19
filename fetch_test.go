@@ -33,6 +33,47 @@ func TestServerHint(t *testing.T) {
 	}
 }
 
+// TestRefreshChecksOnlySelectedFolder checks that a folder's Refresh fetches that folder's feeds alone, leaving
+// another folder's due feed for the next pass, and that a Refresh of every folder fetches them all.
+func TestRefreshChecksOnlySelectedFolder(t *testing.T) {
+	st := newTestStore(t)
+	var selected, other atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/music" {
+			selected.Add(1)
+		} else {
+			other.Add(1)
+		}
+		io.WriteString(w, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	music, news := mustFolder(t, st, "Music"), mustFolder(t, st, "News")
+	m := mustFeed(t, st, music, server.URL+"/music")
+	n := mustFeed(t, st, news, server.URL+"/news")
+	if _, err := st.db.Exec(`UPDATE feeds SET next_check = CASE WHEN id = ? THEN 9999999999 ELSE 0 END`, m); err != nil {
+		t.Fatal(err)
+	}
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	if err := f.refresh(music.Int64, time.Minute); err != nil { // returns as the pass ends, long before a minute
+		t.Fatal(err)
+	}
+	if selected.Load() != 1 || other.Load() != 0 {
+		t.Fatalf("folder refresh fetched selected=%d other=%d, want 1 and 0", selected.Load(), other.Load())
+	}
+	fd, err := st.getFeed(n)
+	if err != nil || fd.NextCheck != 0 {
+		t.Fatalf("unrelated due feed changed: %+v, %v", fd, err)
+	}
+	if err := f.refresh(0, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if selected.Load() != 2 || other.Load() != 1 {
+		t.Fatalf("all-folder refresh fetched selected=%d other=%d, want 2 and 1", selected.Load(), other.Load())
+	}
+}
+
 func TestTTLHint(t *testing.T) {
 	for in, want := range map[string]time.Duration{
 		"<rss><channel><ttl>60</ttl></channel></rss>": time.Hour,
@@ -108,7 +149,8 @@ func TestFeedLinksEscapedURL(t *testing.T) {
 
 // TestCheckHints checks the schedule against the server's hints: never before its Retry-After or max-age, whatever
 // the jitter, yet within the caps, failing or not; and an RSS <ttl> that keeps holding while the server answers
-// 304 Not Modified. Each schedule is drawn 20 times, so jitter that undercuts a hint or overshoots a cap shows.
+// 304 Not Modified. Each schedule is drawn 20 times, so jitter that undercuts a hint or a ttl, or overshoots a cap,
+// shows.
 func TestCheckHints(t *testing.T) {
 	st := newTestStore(t)
 	var unchanged atomic.Int32
@@ -169,12 +211,14 @@ func TestCheckHints(t *testing.T) {
 		}
 	}
 	id := mustFeed(t, st, folder, server.URL+"/ttl")
-	for range 2 {
-		if fd := check(id, false); fd.Interval < 3*3600 {
-			t.Fatalf("interval %d s, below the feed's ttl of 3 hours", fd.Interval)
+	for k := range 21 { // the first check reads the ttl; the 20 after it get 304, unchanged
+		before := time.Now().Unix()
+		if fd := check(id, k > 0); fd.Interval < 3*3600 || fd.NextCheck < before+3*3600 {
+			t.Fatalf("check %d: interval %d s, next in %d s: below the feed's ttl of 3 hours", k, fd.Interval,
+				fd.NextCheck-before)
 		}
 	}
-	if unchanged.Load() != 1 {
-		t.Fatalf("%d answers of 304, want 1", unchanged.Load())
+	if unchanged.Load() != 20 {
+		t.Fatalf("%d answers of 304, want 20", unchanged.Load())
 	}
 }

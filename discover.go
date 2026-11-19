@@ -40,9 +40,9 @@ const (
 	pageTime = 20 * time.Second
 )
 
-// pageImages gives each new, unread item without a picture the share image of its article page (og:image), as
-// Feedly does: some feeds offer none, or offer it where no standard looks. An item already stored isn't tried
-// again, so one whose page wasn't reached in time keeps no picture.
+// pageImages gives each new, unread item without a picture the share image of its article page (og:image): some
+// feeds offer none, or offer it where no standard looks. An item already stored isn't tried again, so one whose page
+// wasn't reached in time keeps no picture.
 func (f *fetcher) pageImages(feedID int64, items []newItem) {
 	ctx, cancel := context.WithTimeout(f.ctx, pageTime)
 	defer cancel()

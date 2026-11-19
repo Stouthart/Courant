@@ -1,10 +1,10 @@
 {{define "index"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<h1>{{template "trail" .}}<span class="title">{{.Title}}</span>{{with .Unread}}<span class="count">{{num .}}</span>{{end}}</h1>
+<h1>{{template "trail" .}}<span class="title">{{.Title}}</span>{{if .Search}}{{with .Count}}<span class="count">{{num .}}</span>{{end}}{{else}}{{with .Unread}}<span class="count">{{num .}}</span>{{end}}{{end}}</h1>
 <div class="actions">
 {{if .Search}}<a class="icon on" href="{{.Close}}" accesskey="s" title="Close search · ⌃⌥S" aria-label="Close search">{{template "i-search"}}</a>{{else}}<a class="icon" href="/search?{{with .Folder}}folder={{.}}&amp;{{end}}back={{.Here}}" accesskey="s" title="Search · ⌃⌥S" aria-label="Search">{{template "i-search"}}</a>{{end}}
-<form method="post" action="/refresh"><input type="hidden" name="back" value="{{.Path}}"><button class="icon" accesskey="r" title="Refresh · ⌃⌥R" aria-label="Refresh">{{template "i-refresh"}}</button></form>
-<a class="icon" href="/settings" accesskey="," title="Settings · ⌃⌥," aria-label="Settings">{{template "i-settings"}}</a>
+<form method="post" action="/refresh"><input type="hidden" name="back" value="{{.Path}}">{{with .Folder}}<input type="hidden" name="folder" value="{{.}}">{{end}}<button class="icon" accesskey="r" title="Refresh · ⌃⌥R" aria-label="Refresh">{{template "i-refresh"}}</button></form>
+<a class="icon{{if .Failing}} warn{{end}}" href="/settings" accesskey="," title="Settings{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥," aria-label="Settings{{with .Failing}}, {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}}">{{template "i-settings"}}</a>
 </div>
 {{if .Search}}<form class="find" method="get" action="/search" role="search">{{with .Back}}<input type="hidden" name="back" value="{{.}}">{{end}}
 <input type="search" name="q" value="{{.Query}}" maxlength="200" placeholder="Search" aria-label="Search words"{{if not .Query}} autofocus{{end}}>

@@ -581,8 +581,9 @@ func isUnique(err error) bool {
 	return errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
 
-func (s *store) dueFeeds(now int64) ([]feed, error) {
-	rows, err := s.ro.Query(`SELECT `+feedColumns+` FROM feeds WHERE next_check <= ? ORDER BY next_check`, now)
+func (s *store) dueFeeds(now, folder int64) ([]feed, error) {
+	rows, err := s.ro.Query(`SELECT `+feedColumns+` FROM feeds
+		WHERE next_check <= ?1 AND (?2 = 0 OR folder_id = ?2) ORDER BY next_check`, now, folder)
 	if err != nil {
 		return nil, err
 	}
@@ -912,10 +913,10 @@ func (s *store) feedTotals() (t totals, err error) {
 	return t, err
 }
 
-// refreshAll makes every working feed due now. Failing feeds keep their backoff: rechecking them would only make
-// Refresh wait for their timeouts.
-func (s *store) refreshAll() error {
-	_, err := s.db.Exec(`UPDATE feeds SET next_check = 0 WHERE errors = 0`)
+// refreshFolder makes the working feeds of one folder due now, or of every folder for 0. Failing feeds keep their
+// backoff: rechecking them would only make Refresh wait for their timeouts.
+func (s *store) refreshFolder(folder int64) error {
+	_, err := s.db.Exec(`UPDATE feeds SET next_check = 0 WHERE errors = 0 AND (?1 = 0 OR folder_id = ?1)`, folder)
 	return err
 }
 

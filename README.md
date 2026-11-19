@@ -1,4 +1,4 @@
-<!-- 1.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
@@ -6,7 +6,7 @@ A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a
 
 <p align="center"><img src="docs/screenshot-astra-articles.png" width="360" alt="Courant on a RedMagic Astra in light mode: the Android folder, 188 unread, with the search, refresh and settings icons, the heart for the favourites before All and the folder chips, and article cards from Android Authority and SamMobile with their pictures"> <img src="docs/screenshot-astra-feeds.png" width="360" alt="The Feeds page on a RedMagic Astra in dark mode: Add a feed, and the Android folder open with its 7 feeds and 188 unread, each with how often it is checked, when next and its unread articles, and Rename, Hide from All and Mark as read below them"></p>
 
-This is **version 1.3**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 1.4**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
@@ -14,11 +14,11 @@ This is **version 1.3**. The [release notes](RELEASE.md) list what each version 
 - **Folders** as chips along the top, A to Z, each with its unread count, and an address of its own, such as `/tech`. The green **Courant** in the heading leads back to all of them.
 - **One feed** at a time: tap the source name on a card, or a feed's name on the Feeds page, for its articles alone, at an address such as `/music/synthtopia`.
 - **Favourites**: point at a card and tap its heart to keep the article; the heart before **All** lists your favourites, kept past the 30 days until you take them out. On a touch screen a favourite shows its filled heart, as a sign; adding one is for a mouse, for now.
-- **Search**: the magnifier at the top finds articles by the words of their title and summary, all of them, as the beginnings of words (`synth` finds Synthtopia), accents aside, or as a phrase in quotes; up to 20 words count. It searches every folder, or one you choose, read articles too, newest first; tapped in a folder, it starts on that folder, and tapped again, it closes the search, back to the page it was opened on. Its address keeps the words, such as `/search?q=synth`.
+- **Search**: the magnifier at the top finds articles by the words of their title and summary, all of them, as the beginnings of words (`synth` finds Synthtopia), accents aside, or as a phrase in quotes; up to 20 words count. It searches every folder, or one you choose, read articles too, newest first, with how many it found in the heading; tapped in a folder, it starts on that folder, and tapped again, it closes the search, back to the page it was opened on. Its address keeps the words, such as `/search?q=synth`.
 - **‹** and **›** (Newer and Older) page through the articles, with where you are, such as `61–120 of 1,784`.
-- **Refresh** checks every working feed at once and shows the result.
+- **Refresh** checks the working feeds of the folder you're in at once (a feed's folder on its page, the folder a search is in; every folder on All and Favourites) and shows the result.
 - **Feeds** manages the subscriptions: add a feed by its address or just its site's, rename it, move it to another folder, change its address, check it now, remove it; rename folders (one goes by itself when its last feed leaves it), mark one as read (its older unread articles too, up to the newest article the page knew of, so later ones stay unread), or leave a busy one out of **All** to read it on its own (its chip still has every article); export and import OPML.
-- **Settings** shows your totals (feeds, unread articles of the last 24 hours including folders left out of All, and failing feeds when any are), leads to **Feeds** on wider screens, and has **Read articles** (Show, or Hide, so every page but Favourites and Search lists only the unread ones it counts) and **Appearance** (System, Light or Dark), each kept per device.
+- **Settings** shows your totals (feeds, unread articles of the last 24 hours including folders left out of All, and failing feeds when any are; the gear that leads there turns red, orange in dark mode, while a feed is failing), leads to **Feeds** on wider screens, and has **Read articles** (Show, or Hide, so every page but Favourites and Search lists only the unread ones it counts) and **Appearance** (System, Light or Dark), each kept per device.
 - **Keyboard**: ⌃⌥ and a key on a Mac (Alt on Windows, Alt+Shift in Firefox): **J** and **K** the previous and next folder, **N** and **P** the older and newer page, **A** All, **F** Favourites, **S** Search (again: close it), **R** Refresh and **,** Settings. They're the browser's own access keys, so no JavaScript; the icons' tooltips show theirs.
 - **Backups**: after every change to your feeds, a dated OPML copy next to the database.
 
@@ -46,7 +46,7 @@ The second build is a static binary of about 15 MB for an arm64 Linux box such a
 ## Running
 
 ```bash
-./courant -db courant.db -import feeds.opml       # once: your subscriptions, such as a Feedly export
+./courant -db courant.db -import feeds.opml       # once: your subscriptions, such as another reader's export
 ./courant -db courant.db -cert flint-2.crt -key flint-2.key
 ```
 
@@ -102,13 +102,13 @@ On Android 17, a browser needs permission to reach the home network: allow **Nea
 ## How it fetches
 
 - Every minute it checks the feeds that are due: four at a time, and one at a time per site.
-- Each feed has its own interval, from **15 minutes to 6 hours**, starting at 1 hour: halved when a check finds news, half as long again when it doesn't, give or take 10 % so feeds don't all come due together. A check you ask for, with **Refresh** or **Check now**, can shorten it but never stretches it.
+- Each feed has its own interval, from **15 minutes to 6 hours**, starting at 1 hour: halved when a check finds news, half as long again when it doesn't, plus up to 10 % so feeds don't all come due together. A check you ask for, with **Refresh** or **Check now**, can shorten it but never stretches it.
 - It asks only for what changed (`If-None-Match`, `If-Modified-Since`), skips a body that's the same as last time, and waits as long as `Retry-After`, `Cache-Control: max-age` or an RSS `<ttl>` asks, up to 6 hours (a day while a feed fails).
 - A failing feed is retried later each time, up to once a day, and shows its error on the **Feeds** page, where its folder counts the failing feeds in red and opens by itself. **Refresh** leaves failing feeds alone, so it doesn't wait for their timeouts.
 - A feed that moved for good (`301`, `308`) gets its new address saved.
 - One link is one article per feed: a feed that lists an article twice, or under a new ID (as BBC does), keeps one card, which takes the feed's latest title and summary, and the better image.
 - An article counts as unread for 24 hours after it was published; an older one stays unread, but no longer counts. Articles older than 30 days are deleted, unless they're favourites.
-- Images: the article's own picture before the feed's thumbnail, which is used only when nothing else is offered; of the sizes on offer (`srcset`, Media RSS widths), the one closest to 768 px from above; a Blogger image at 800 px. A new article whose feed offers no image gets the share image of its page (`og:image`, else `twitter:image`), as Feedly does: that page is read once, when the article arrives.
+- Images: the article's own picture before the feed's thumbnail, which is used only when nothing else is offered; of the sizes on offer (`srcset`, Media RSS widths), the one closest to 768 px from above; a Blogger image at 800 px. A new article whose feed offers no image gets the share image of its page (`og:image`, else `twitter:image`): that page is read once, when the article arrives.
 - It never fetches from your own network: an address that leads to the router, your devices or `localhost` is refused, also after a redirect.
 
 ## Backups

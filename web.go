@@ -80,6 +80,7 @@ type page struct {
 	Open       string   // the group to show open, from ?open=
 	Back       string   // where an edit page's back arrow goes, or the page a search was opened on
 	Totals     totals   // the Settings page's Feeds card
+	Failing    int      // the feeds whose last check failed: the article pages' gear says so (index)
 }
 
 func newWeb(st *store, f *fetcher, bk *backups) *web {
@@ -177,6 +178,13 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		w.fail(rw, err)
 		return
 	}
+	// A failing feed turns the gear to the warning colour: it's the way to Settings, which counts them, and on to Feeds
+	t, err := w.st.feedTotals()
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	p.Failing = t.Failing
 	withSlugs(p.Folders)
 	paths := feedPaths(p.Folders, names)
 	p.Here = r.URL.RequestURI()
@@ -417,8 +425,15 @@ func (w *web) readAll(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, back(r), http.StatusSeeOther)
 }
 
+// refresh checks the feeds of the folder the page is in: a folder's, the folder of a feed's page, the folder a search
+// is in; every folder's on All, Favourites, a search of all folders, and a feed in no folder (no folder field).
 func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
-	if err := w.f.refresh(refreshWait); err != nil {
+	folder, err := strconv.ParseInt(cmp.Or(r.FormValue("folder"), "0"), 10, 64)
+	if err != nil || folder < 0 {
+		http.Error(rw, "Bad form.", http.StatusBadRequest)
+		return
+	}
+	if err := w.f.refresh(folder, refreshWait); err != nil {
 		w.fail(rw, err)
 		return
 	}
