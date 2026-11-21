@@ -25,7 +25,10 @@ import (
 var webFS embed.FS
 
 const (
-	pageSize    = 60
+	pageSize = 60
+	// eagerImages are a page's first images, loaded at once, not lazily: a wide screen's first row, a tablet's first
+	// screen.
+	eagerImages = 4
 	refreshWait = 20 * time.Second // how long Refresh waits for the pass before showing the page
 	csp         = "default-src 'self'; img-src * data:; script-src 'none'; base-uri 'none'; " +
 		"form-action 'self'; frame-ancestors 'none'"
@@ -178,13 +181,13 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		w.fail(rw, err)
 		return
 	}
-	// A failing feed turns the gear to the warning colour: it's the way to Settings, which counts them, and on to Feeds
-	t, err := w.st.feedTotals()
-	if err != nil {
-		w.fail(rw, err)
-		return
+	// A failing feed turns the gear to the warning colour: it's the way to Settings, which counts them, and on to Feeds.
+	// The feeds were read already, for their counts.
+	for _, n := range names {
+		if n.Failing {
+			p.Failing++
+		}
 	}
-	p.Failing = t.Failing
 	withSlugs(p.Folders)
 	paths := feedPaths(p.Folders, names)
 	p.Here = r.URL.RequestURI()
@@ -277,6 +280,9 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	// and a search, which looks for read ones too.
 	sc.unread = !sc.favourites && !p.Search && hideRead(r)
 	p.HideRead = sc.unread
+	if list, ids := kept(r); sc.unread && list == p.Path { // the ones just opened from here stay, for their hearts
+		sc.kept = ids
+	}
 	if p.Count, p.Unread, err = w.st.counts(sc, p.Folders, names); err != nil {
 		w.fail(rw, err)
 		return
@@ -294,8 +300,12 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		http.Redirect(rw, r, p.Path, http.StatusFound)
 		return
 	}
+	eager := eagerImages // the first screen's images, the largest things on it, load at once
 	for i := range p.Cards {
 		p.Cards[i].FeedPath = paths[p.Cards[i].FeedID].Path
+		if eager > 0 && p.Cards[i].Image != "" {
+			p.Cards[i].Eager, eager = true, eager-1
+		}
 	}
 	if len(p.Cards) > pageSize {
 		last := p.Cards[pageSize-1]
@@ -390,7 +400,8 @@ func (w *web) favourite(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, fmt.Sprintf("%s#c%d", back(r), id), http.StatusSeeOther)
 }
 
-// read marks an item read and sends the browser on to the article.
+// read marks an item read and sends the browser on to the article. Opened from a page that hides read articles
+// (back), it stays on that page for a while (keep), so going back finds it there.
 func (w *web) read(rw http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
@@ -405,6 +416,9 @@ func (w *web) read(rw http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		w.fail(rw, err)
 		return
+	}
+	if hideRead(r) && r.URL.Query().Has("back") {
+		keep(rw, r, back(r), id)
 	}
 	http.Redirect(rw, r, link, http.StatusSeeOther)
 }
@@ -426,7 +440,8 @@ func (w *web) readAll(rw http.ResponseWriter, r *http.Request) {
 }
 
 // refresh checks the feeds of the folder the page is in: a folder's, the folder of a feed's page, the folder a search
-// is in; every folder's on All, Favourites, a search of all folders, and a feed in no folder (no folder field).
+// is in; every folder's on All, Favourites, a search of all folders, and a feed in no folder (no folder field). It
+// lets go of the read articles a page kept on show (kept).
 func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 	folder, err := strconv.ParseInt(cmp.Or(r.FormValue("folder"), "0"), 10, 64)
 	if err != nil || folder < 0 {
@@ -436,6 +451,9 @@ func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 	if err := w.f.refresh(folder, refreshWait); err != nil {
 		w.fail(rw, err)
 		return
+	}
+	if _, err := r.Cookie("kept"); err == nil {
+		setChoice(rw, r, "kept", "")
 	}
 	http.Redirect(rw, r, back(r), http.StatusSeeOther)
 }
@@ -488,6 +506,55 @@ func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 func hideRead(r *http.Request) bool {
 	c, err := r.Cookie("read")
 	return err == nil && c.Value == "hide"
+}
+
+// keptMax is how many read articles a page that hides them keeps on show at most; keptAge is how long after the last
+// one was opened.
+const (
+	keptMax = 10
+	keptAge = 15 * time.Minute
+)
+
+// kept is the page (its path, no cursor) that a device that hides read articles last opened articles from, and their
+// ids, newest last. They stay on that page, read now, until Refresh, an article opened from another page, or
+// keptAge, so Back finds them there for a heart. The cookie holds the path query-escaped, a bar, and the ids with
+// dots between.
+func kept(r *http.Request) (string, []int64) {
+	c, err := r.Cookie("kept")
+	if err != nil {
+		return "", nil
+	}
+	esc, list, _ := strings.Cut(c.Value, "|")
+	path, err := url.QueryUnescape(esc)
+	if err != nil {
+		return "", nil
+	}
+	var ids []int64
+	for s := range strings.SplitSeq(list, ".") {
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || id <= 0 {
+			return "", nil
+		}
+		ids = append(ids, id)
+	}
+	return path, ids[max(0, len(ids)-keptMax):]
+}
+
+// keep adds an article opened from list to the ones that page keeps on show (kept), or starts them anew for another
+// page. One opened again moves to the end; past keptMax the oldest goes.
+func keep(rw http.ResponseWriter, r *http.Request, list string, id int64) {
+	path, ids := kept(r)
+	if path != list {
+		ids = nil
+	}
+	ids = append(slices.DeleteFunc(ids, func(k int64) bool { return k == id }), id)
+	ids = ids[max(0, len(ids)-keptMax):]
+	v := make([]string, len(ids))
+	for i, k := range ids {
+		v[i] = strconv.FormatInt(k, 10)
+	}
+	http.SetCookie(rw, &http.Cookie{Name: "kept", Value: url.QueryEscape(list) + "|" + strings.Join(v, "."), Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil, MaxAge: int(keptAge / time.Second)})
 }
 
 // setChoice keeps a device's setting in a cookie for ten years; an empty value forgets it.

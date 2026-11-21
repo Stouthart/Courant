@@ -477,7 +477,7 @@ func TestSettingsFeedsCard(t *testing.T) {
 		t.Error("the article header still links to Feeds")
 	}
 	page := get("/settings")
-	if !strings.Contains(page, `<a class="pill wide" href="/feeds">`) ||
+	if !strings.Contains(page, `<a class="pill primary wide" href="/feeds">`) || // blue, as Add on Feeds
 		!strings.Contains(page, "1 feed · 0 unread</span></div>") || strings.Contains(page, "failing") {
 		t.Error("Settings lacks the Feeds card or its totals, or counts failing feeds when none fail")
 	}
@@ -582,6 +582,207 @@ func TestHideRead(t *testing.T) {
 	if rec := post("maybe"); rec.Code != http.StatusBadRequest {
 		t.Errorf("read=maybe: %d, want 400", rec.Code)
 	}
+}
+
+// TestKeptForHearts checks that with read articles hidden, an article opened from a page stays on that page, read,
+// so Back finds it there for its heart: also after the heart, and after a visit to another page, but not on that
+// other page. Ten at most, an article opened from another page starts anew, and Refresh lets go of them. Without
+// Hide, or without the page it came from, nothing is kept.
+func TestKeptForHearts(t *testing.T) {
+	st := newTestStore(t)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		io.WriteString(rw, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	news, music := mustFolder(t, st, "News"), mustFolder(t, st, "Music")
+	n, m := mustFeed(t, st, news, server.URL+"/n"), mustFeed(t, st, music, server.URL+"/m")
+	now := time.Now().Unix() // in the last 24 hours, as Refresh's pass moves the unread window to there
+	var items []newItem
+	for k := range 12 {
+		link := fmt.Sprintf("https://example.com/%d", k)
+		items = append(items, newItem{GUID: link, Title: fmt.Sprintf("News %d", k), Link: link, Published: now - int64(k)*60})
+	}
+	if _, err := st.addItems(n, items); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.addItems(m, []newItem{{GUID: "m", Title: "Music 0", Link: "https://example.com/m", Published: now}}); err != nil {
+		t.Fatal(err)
+	}
+	id := func(title string) (id int64) {
+		if err := st.db.QueryRow(`SELECT id FROM items WHERE title = ?`, title).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	h := newWeb(st, f, &backups{st: st, dir: t.TempDir()}).routes()
+	jar := map[string]string{"read": "hide"}
+	do := func(method, target string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		var body io.Reader
+		if form != nil {
+			body = strings.NewReader(form.Encode())
+		}
+		r := httptest.NewRequest(method, target, body)
+		if form != nil {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		for name, value := range jar {
+			r.AddCookie(&http.Cookie{Name: name, Value: value})
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		for _, c := range rec.Result().Cookies() {
+			if c.MaxAge < 0 {
+				delete(jar, c.Name)
+			} else {
+				jar[c.Name] = c.Value
+			}
+		}
+		return rec
+	}
+	open := func(title, from string) *httptest.ResponseRecorder {
+		t.Helper()
+		target := fmt.Sprintf("/read/%d", id(title))
+		if from != "" {
+			target += "?back=" + url.QueryEscape(from)
+		}
+		rec := do(http.MethodGet, target, nil)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("opening %s: %d", title, rec.Code)
+		}
+		return rec
+	}
+	shows := func(path string, titles ...string) {
+		t.Helper()
+		page := do(http.MethodGet, path, nil).Body.String()
+		for _, title := range titles {
+			if !strings.Contains(page, ">"+title+"<") {
+				t.Errorf("%s doesn't show %s", path, title)
+			}
+		}
+	}
+	hides := func(path string, titles ...string) {
+		t.Helper()
+		page := do(http.MethodGet, path, nil).Body.String()
+		for _, title := range titles {
+			if strings.Contains(page, ">"+title+"<") {
+				t.Errorf("%s shows %s", path, title)
+			}
+		}
+	}
+
+	n0 := id("News 0")
+	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`href="/read/%d?back=%%2fnews"`, n0)) {
+		t.Fatal("hiding read articles, a card's link doesn't name its page")
+	}
+	if c := open("News 0", "/news").Result().Cookies(); len(c) != 1 || c[0].MaxAge != 15*60 {
+		t.Errorf("opened from /news: %+v; want kept for 15 minutes", c)
+	}
+	if c := jar["kept"]; c != fmt.Sprintf("%%2Fnews|%d", n0) {
+		t.Fatalf("opened from /news: kept=%q", c)
+	}
+	// The acceptance test: Back to the page, the article is there, read, and its heart works and keeps it there.
+	page := do(http.MethodGet, "/news", nil).Body.String()
+	if !strings.Contains(page, fmt.Sprintf(`id="c%d" class="card read"`, n0)) || !strings.Contains(page, `<span class="count">11</span>`) {
+		t.Error("back on /news: the opened article isn't there as read, or it counts as unread")
+	}
+	if rec := do(http.MethodPost, fmt.Sprintf("/favourites/%d", n0), url.Values{"on": {"1"}, "back": {"/news"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("its heart: %d", rec.Code)
+	}
+	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`formaction="/favourites/%d" name="on" value="0"`, n0)) {
+		t.Error("after its heart: not there as a favourite")
+	}
+	hides("/", "News 0") // another page doesn't show it, and a visit there doesn't let go of it
+	hides("/music", "News 0")
+	shows("/news", "News 0")
+	open("Music 0", "/") // another page's article starts anew, though All holds News 0 too
+	hides("/", "News 0")
+	hides("/news", "News 0")
+	shows("/", "Music 0")
+	for k := range 12 { // the last ten stay: News 2 to 11
+		open(fmt.Sprintf("News %d", k), "/news")
+	}
+	if c := jar["kept"]; strings.Count(c, ".") != keptMax-1 {
+		t.Errorf("after twelve opened: kept=%q, want the last %d", c, keptMax)
+	}
+	open("News 5", "/news") // again: the newest now, not a second copy that pushes News 2 out
+	shows("/news", "News 2")
+	open("News 0", "/news") // so the oldest, News 2, goes
+	shows("/news", "News 0", "News 3", "News 5", "News 11")
+	hides("/news", "News 1", "News 2")
+	shows(fmt.Sprintf("/news?before=%d-%d", now-4*60, id("News 4")), "News 5", "News 11") // a later page keeps them too
+	if rec := do(http.MethodPost, "/refresh", url.Values{"back": {"/news"}, "folder": {fmt.Sprint(news.Int64)}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("Refresh: %d", rec.Code)
+	}
+	if _, ok := jar["kept"]; ok {
+		t.Error("Refresh didn't let go of the kept ones")
+	}
+	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, "No unread articles.") {
+		t.Error("after Refresh, read ones still show")
+	}
+	open("Music 0", "") // no page it came from
+	if _, ok := jar["kept"]; ok {
+		t.Error("opened without its page, it's kept")
+	}
+	jar["kept"] = fmt.Sprintf("%%2Fnews|x.%d", id("News 1")) // not ours: as none, not half
+	hides("/news", "News 1")
+	delete(jar, "kept")
+	delete(jar, "read") // showing read articles: plain links, and nothing kept
+	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`href="/read/%d"`, n0)) {
+		t.Error("showing read articles, a card's link names its page")
+	}
+	open("News 1", "/news")
+	if _, ok := jar["kept"]; ok {
+		t.Error("showing read articles, an opened one is kept")
+	}
+}
+
+// TestFirstImagesEager checks that a page loads its first eagerImages images at once and leaves every other one
+// lazy: those of the first cards that have one, as the newest card of each page and the third here have none, and on
+// a later page too.
+func TestFirstImagesEager(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	var items []newItem
+	for k := range pageSize + 10 {
+		link, image := fmt.Sprintf("https://example.com/%d", k), fmt.Sprintf("https://example.com/%d.jpg", k)
+		if k == 0 || k == 2 || k == pageSize {
+			image = "" // the newest card of each page has none, nor the third
+		}
+		items = append(items, newItem{GUID: link, Title: fmt.Sprint(k), Link: link, Image: image, Published: int64(10000 - k)})
+	}
+	if _, err := st.addItems(fid, items); err != nil {
+		t.Fatal(err)
+	}
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	img := regexp.MustCompile(`<img src="([^"]+)" alt=""( loading="lazy")? decoding="async">`)
+	check := func(path string, images int, eager ...int) {
+		t.Helper()
+		found := img.FindAllStringSubmatch(get(path), -1)
+		if len(found) != images || len(eager) != eagerImages {
+			t.Fatalf("%s has %d images, want %d; %d eager given, want %d", path, len(found), images, len(eager), eagerImages)
+		}
+		for i, f := range found {
+			want := i < len(eager)
+			if f[2] == "" != want || want && f[1] != fmt.Sprintf("https://example.com/%d.jpg", eager[i]) {
+				t.Errorf("%s: image %d (%s) eager %v; want only those of %v eager", path, i, f[1], f[2] == "", eager)
+			}
+		}
+	}
+	check("/news", pageSize-2, 1, 3, 4, 5)
+	older := regexp.MustCompile(`href="(/news\?before=\d+-\d+)" accesskey="n"`).FindStringSubmatch(get("/news"))
+	if older == nil {
+		t.Fatal("no Older link")
+	}
+	check(older[1], 9, pageSize+1, pageSize+2, pageSize+3, pageSize+4)
 }
 
 // TestFavourites checks the hearts: one on a card brings the page back at that card; the heart chip, there on every

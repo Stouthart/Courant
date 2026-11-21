@@ -538,6 +538,9 @@ func TestScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	inAll := `(SELECT COALESCE(fe.folder_id, 0) <> ? FROM feeds fe WHERE fe.id = feed_id)`
+	// Kept: read ones in Music (1, 4), in no folder (7) and in News, out of All (13); an unread one (2), listed once;
+	// one that doesn't exist (99).
+	kept, orKept := []int64{1, 2, 4, 7, 13, 99}, ` AND (read = 0 OR id IN (1, 2, 4, 7, 13, 99))`
 	scopes := []struct {
 		name  string
 		sc    scope
@@ -554,6 +557,15 @@ func TestScopes(t *testing.T) {
 		{"All unread", scope{unread: true}, inAll + ` AND read = 0`, []any{news.Int64}},
 		{"Music unread", scope{folder: music.Int64, unread: true}, `feed_id IN (?, ?) AND read = 0`, []any{m1, m2}},
 		{"a feed unread", scope{folder: music.Int64, feed: m2, unread: true}, `feed_id = ? AND read = 0`, []any{m2}},
+		// And the read ones it keeps after they were opened from the page, those in the page, besides the unread ones.
+		{"All unread, kept", scope{unread: true, kept: kept}, inAll + orKept, []any{news.Int64}},
+		{"Music unread, kept", scope{folder: music.Int64, unread: true, kept: kept}, `feed_id IN (?, ?)` + orKept,
+			[]any{m1, m2}},
+		{"News unread, kept", scope{folder: news.Int64, unread: true, kept: kept}, `feed_id IN (?, ?)` + orKept,
+			[]any{n1, gone}},
+		{"a feed unread, kept", scope{folder: music.Int64, feed: m2, unread: true, kept: kept}, `feed_id = ?` + orKept,
+			[]any{m2}},
+		{"no folder unread, kept", scope{feed: loose, unread: true, kept: kept}, `feed_id = ?` + orKept, []any{loose}},
 	}
 	check := func(stage string) {
 		t.Helper()
@@ -602,6 +614,9 @@ func TestScopes(t *testing.T) {
 				}
 				for _, c := range cards {
 					got = append(got, c.ID)
+				}
+				if len(got) > len(want) { // a page that repeats one would go on for good
+					break
 				}
 				last := cards[len(cards)-1]
 				pub, id = last.Published, last.ID
@@ -692,6 +707,27 @@ func TestQueryPlans(t *testing.T) {
 		q, id := articlesQuery(x.sc)
 		if p := plan(q, id, 1, 1, 61); !strings.Contains(p, x.want) {
 			t.Errorf("%s reads %q, want %s", x.name, p, x.want)
+		}
+	}
+	// With read ones kept: the unread ones read exactly as without them, merged in order with the kept ones, taken
+	// by their ids.
+	for _, x := range []struct {
+		name string
+		sc   scope
+	}{
+		{"All", scope{unread: true}},
+		{"a folder", scope{folder: 1, unread: true}},
+		{"a feed", scope{feed: 1, unread: true}},
+	} {
+		q, id := articlesQuery(x.sc)
+		unread := plan(q, id, 1, 1, 61)
+		x.sc.kept = []int64{1, 2}
+		q, id = articlesQuery(x.sc)
+		p := plan(q, id, 1, 1, 61)
+		left, right, _ := strings.Cut(p, "; RIGHT; ")
+		if left != "MERGE (UNION ALL); LEFT; "+unread || !strings.Contains(right, "SEARCH i USING INTEGER PRIMARY KEY") ||
+			strings.Contains(right, "SCAN i") || strings.Contains(right, "INDEX items") {
+			t.Errorf("%s, unread and kept, reads %q; want %q merged with the kept ones by id", x.name, p, unread)
 		}
 	}
 	if p := plan(feedCountsQuery); p != "SCAN feeds" {

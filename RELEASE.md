@@ -1,8 +1,14 @@
-<!-- 1.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 1.5 - November 2026
+
+- **Hide read articles keeps what you just read:** an article you open stays on the page you opened it from, marked read, so going back you can still give it a heart. The last ten opened from a page stay there, until 15 minutes after the last one you opened; Refresh, or opening one from another folder, feed or All, lets them go sooner. The counts stay those of the unread ones, and with Show nothing changes.
+- **Faster first screen:** a page's first four images, a wide screen's first row or a tablet's first screen, load at once, where every image used to wait its turn as you scroll, so they show sooner; the others still load as they come into view.
+- **Manage feeds** on Settings is a blue button, as **Add** is on Feeds.
 
 ## 1.4 - November 2026
 

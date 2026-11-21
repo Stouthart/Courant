@@ -126,23 +126,27 @@ type card struct {
 	Published int64
 	Read      bool
 	Favourite bool // one of the favourites
+	Eager     bool // the page's first image, without loading="lazy" (set by the web side)
 }
 
 // scope narrows the article pages to a folder, a single feed or the favourites; all zero is All. unread lists only
 // the unread ones in the window, the ones the counts count, for a device that hides read ones (Settings › Read
-// articles).
+// articles), and kept with them: the ones it just opened from this page, read now, which stay for their hearts.
 type scope struct {
 	folder, feed int64
 	favourites   bool
 	unread       bool
-	search       string // an FTS5 query (ftsQuery): the items it finds, in folder if one is given
-	walk         bool   // a search with many finds: walk the newest, keeping the finds, rather than sort them all
+	kept         []int64 // with unread: the ids of the read ones it keeps (keptFrom)
+	search       string  // an FTS5 query (ftsQuery): the items it finds, in folder if one is given
+	walk         bool    // a search with many finds: walk the newest, keeping the finds, rather than sort them all
 }
 
-// feedName is a feed as its address and the counts need it: its items and the unread ones among them.
+// feedName is a feed as its address and the counts need it: its items and the unread ones among them; Failing for
+// the gear, while its last check failed.
 type feedName struct {
 	ID, FolderID int64
 	Title        string
+	Failing      bool
 	All, Unread  int
 }
 
@@ -698,12 +702,41 @@ func (sc scope) from() (string, any) {
 	return items + join + `(` + shownInAll + `)` + unread, 0
 }
 
+// keptFrom is the FROM and WHERE of the read items an unread scope keeps, those of its kept ids that are read and
+// still in it, or "" for none. The ids and the folder or feed are numbers, written in, so it has no ?1. NOT INDEXED
+// takes them by their ids, as SQLite would rather walk an index in the page's order. With from's unread ones
+// (read = 0) it makes two parts that never share an item: the article queries join them.
+func (sc scope) keptFrom() string {
+	if !sc.unread || len(sc.kept) == 0 || sc.favourites || sc.search != "" {
+		return ""
+	}
+	ids := make([]string, len(sc.kept))
+	for i, id := range sc.kept {
+		ids[i] = strconv.FormatInt(id, 10)
+	}
+	where := `(` + shownInAll + `)`
+	switch {
+	case sc.feed > 0:
+		where = `i.feed_id = ` + strconv.FormatInt(sc.feed, 10)
+	case sc.folder > 0:
+		where = `f.folder_id = ` + strconv.FormatInt(sc.folder, 10)
+	}
+	return `items i NOT INDEXED JOIN feeds f ON f.id = i.feed_id WHERE i.id IN (` + strings.Join(ids, ",") +
+		`) AND i.read = 1 AND ` + where
+}
+
 // articlesQuery is the articles query for a scope, with the scope's ?1; ?2 and ?3 are the cursor, ?4 the limit.
+// With kept items, both parts take the cursor before SQLite merges them in order, so a page neither repeats nor
+// skips one.
 func articlesQuery(sc scope) (string, any) {
 	from, id := sc.from()
-	return `SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.image, i.published, i.read, i.favourite_at > 0
-		FROM ` + from + ` AND (i.published < ?2 OR (i.published = ?2 AND i.id < ?3))
-		ORDER BY i.published DESC, i.id DESC LIMIT ?4`, id
+	const cols = `SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.image, i.published, i.read, i.favourite_at > 0
+		FROM `
+	const before = ` AND (i.published < ?2 OR (i.published = ?2 AND i.id < ?3))`
+	if kept := sc.keptFrom(); kept != "" {
+		return cols + from + before + ` UNION ALL ` + cols + kept + before + ` ORDER BY 7 DESC, 1 DESC LIMIT ?4`, id
+	}
+	return cols + from + before + ` ORDER BY i.published DESC, i.id DESC LIMIT ?4`, id
 }
 
 // articles returns a scope's items, read or not, newest first, older than the (published, id) cursor.
@@ -756,8 +789,13 @@ func (s *store) counts(sc scope, fs []folder, ns []feedName) (all, unread int, e
 			all, unread = all+n.All, unread+n.Unread
 		}
 	}
-	if sc.unread {
+	if sc.unread { // the read ones it keeps add to what it lists, not to the unread
 		all = unread
+		if kept := sc.keptFrom(); kept != "" && err == nil {
+			var n int
+			err = s.ro.QueryRow(`SELECT COUNT(*) FROM ` + kept).Scan(&n)
+			all += n
+		}
 	}
 	return all, unread, err
 }
@@ -766,9 +804,13 @@ func (s *store) counts(sc scope, fs []folder, ns []feedName) (all, unread int, e
 // number shown on the pages before it.
 func (s *store) newerCount(sc scope, pub, id int64) (int, error) {
 	from, sid := sc.from()
+	const newer = ` AND (i.published > ?2 OR (i.published = ?2 AND i.id >= ?3))`
+	q := `SELECT COUNT(*) FROM ` + from + newer
+	if kept := sc.keptFrom(); kept != "" {
+		q = `SELECT (` + q + `) + (SELECT COUNT(*) FROM ` + kept + newer + `)`
+	}
 	var n int
-	err := s.ro.QueryRow(`SELECT COUNT(*) FROM `+from+` AND (i.published > ?2 OR (i.published = ?2 AND i.id >= ?3))`,
-		sid, pub, id).Scan(&n)
+	err := s.ro.QueryRow(q, sid, pub, id).Scan(&n)
 	return n, err
 }
 
@@ -776,8 +818,12 @@ func (s *store) newerCount(sc scope, pub, id int64) (int, error) {
 // order: the cursor of the page that starts after it.
 func (s *store) cursorAt(sc scope, n int) (pub, id int64, err error) {
 	from, sid := sc.from()
-	err = s.ro.QueryRow(`SELECT i.published, i.id FROM `+from+` ORDER BY i.published DESC, i.id DESC LIMIT 1 OFFSET ?2`,
-		sid, n).Scan(&pub, &id)
+	q := `SELECT i.published, i.id FROM ` + from + ` ORDER BY i.published DESC, i.id DESC LIMIT 1 OFFSET ?2`
+	if kept := sc.keptFrom(); kept != "" {
+		q = `SELECT i.published, i.id FROM ` + from + ` UNION ALL SELECT i.published, i.id FROM ` + kept +
+			` ORDER BY 1 DESC, 2 DESC LIMIT 1 OFFSET ?2`
+	}
+	err = s.ro.QueryRow(q, sid, n).Scan(&pub, &id)
 	return pub, id, err
 }
 
@@ -832,8 +878,8 @@ func (s *store) maxItemID() (int64, error) {
 }
 
 // feedCountsQuery lists every feed with its folder, title, items and unread ones in the window, which the feeds keep
-// themselves (countTriggers): it never reads an item.
-const feedCountsQuery = `SELECT id, COALESCE(folder_id, 0), title, total, unread FROM feeds`
+// themselves (countTriggers), and whether it's failing: it never reads an item.
+const feedCountsQuery = `SELECT id, COALESCE(folder_id, 0), title, errors > 0, total, unread FROM feeds`
 
 // folders returns every folder, A to Z, with its unread count for its chip; every feed with its counts, for the
 // feeds' addresses and a page's own counts (counts); and All's unread, for its chip.
@@ -863,7 +909,7 @@ func (s *store) folders() (fs []folder, ns []feedName, allUnread int, err error)
 	}
 	for rows.Next() {
 		var n feedName
-		if err := rows.Scan(&n.ID, &n.FolderID, &n.Title, &n.All, &n.Unread); err != nil {
+		if err := rows.Scan(&n.ID, &n.FolderID, &n.Title, &n.Failing, &n.All, &n.Unread); err != nil {
 			rows.Close()
 			return nil, nil, 0, err
 		}

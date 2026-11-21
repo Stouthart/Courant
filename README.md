@@ -1,4 +1,4 @@
-<!-- 1.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
@@ -6,11 +6,11 @@ A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a
 
 <p align="center"><img src="docs/screenshot-astra-articles.png" width="360" alt="Courant on a RedMagic Astra in light mode: the Android folder, 188 unread, with the search, refresh and settings icons, the heart for the favourites before All and the folder chips, and article cards from Android Authority and SamMobile with their pictures"> <img src="docs/screenshot-astra-feeds.png" width="360" alt="The Feeds page on a RedMagic Astra in dark mode: Add a feed, and the Android folder open with its 7 feeds and 188 unread, each with how often it is checked, when next and its unread articles, and Rename, Hide from All and Mark as read below them"></p>
 
-This is **version 1.4**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 1.5**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
-- **Cards** with image, title, source, age and the first lines of the summary: one column on a phone, up to four on a wide screen. A card without an image keeps its text level with its neighbours. An article you opened stays, with a grey title and its image in faded black and white, unless you hide read articles. The counts are of the unread ones from the last 24 hours: an older one you haven't opened stays as it is, but no longer counts.
+- **Cards** with image, title, source, age and the first lines of the summary: one column on a phone, up to four on a wide screen. A card without an image keeps its text level with its neighbours. An article you opened stays, with a grey title and its image in faded black and white; if you hide read articles, for a while, on the page you opened it from. The counts are of the unread ones from the last 24 hours: an older one you haven't opened stays as it is, but no longer counts.
 - **Folders** as chips along the top, A to Z, each with its unread count, and an address of its own, such as `/tech`. The green **Courant** in the heading leads back to all of them.
 - **One feed** at a time: tap the source name on a card, or a feed's name on the Feeds page, for its articles alone, at an address such as `/music/synthtopia`.
 - **Favourites**: point at a card and tap its heart to keep the article; the heart before **All** lists your favourites, kept past the 30 days until you take them out. On a touch screen a favourite shows its filled heart, as a sign; adding one is for a mouse, for now.
@@ -18,7 +18,7 @@ This is **version 1.4**. The [release notes](RELEASE.md) list what each version 
 - **‹** and **›** (Newer and Older) page through the articles, with where you are, such as `61–120 of 1,784`.
 - **Refresh** checks the working feeds of the folder you're in at once (a feed's folder on its page, the folder a search is in; every folder on All and Favourites) and shows the result.
 - **Feeds** manages the subscriptions: add a feed by its address or just its site's, rename it, move it to another folder, change its address, check it now, remove it; rename folders (one goes by itself when its last feed leaves it), mark one as read (its older unread articles too, up to the newest article the page knew of, so later ones stay unread), or leave a busy one out of **All** to read it on its own (its chip still has every article); export and import OPML.
-- **Settings** shows your totals (feeds, unread articles of the last 24 hours including folders left out of All, and failing feeds when any are; the gear that leads there turns red, orange in dark mode, while a feed is failing), leads to **Feeds** on wider screens, and has **Read articles** (Show, or Hide, so every page but Favourites and Search lists only the unread ones it counts) and **Appearance** (System, Light or Dark), each kept per device.
+- **Settings** shows your totals (feeds, unread articles of the last 24 hours including folders left out of All, and failing feeds when any are; the gear that leads there turns red, orange in dark mode, while a feed is failing), leads to **Feeds** on wider screens, and has **Read articles** (Show, or Hide, so every page but Favourites and Search lists only the unread ones it counts, and the last ten you opened from it, so going back you can still give one a heart, until 15 minutes after the last one you opened, Refresh, or one opened from another folder, feed or All) and **Appearance** (System, Light or Dark), each kept per device.
 - **Keyboard**: ⌃⌥ and a key on a Mac (Alt on Windows, Alt+Shift in Firefox): **J** and **K** the previous and next folder, **N** and **P** the older and newer page, **A** All, **F** Favourites, **S** Search (again: close it), **R** Refresh and **,** Settings. They're the browser's own access keys, so no JavaScript; the icons' tooltips show theirs.
 - **Backups**: after every change to your feeds, a dated OPML copy next to the database.
 
@@ -118,7 +118,7 @@ At every start and after every change to your feeds or folders, Courant writes t
 ## Notes
 
 - **No login.** Courant is meant for your home network and VPN: anyone who can reach it can read and manage your feeds. Its forms only accept posts from its own pages, and its pages run no scripts at all (`script-src 'none'`).
-- Pages are compressed (gzip) and never cached, so going back shows a page as it is now, with the articles you opened marked read, or gone when you hide read articles. The stylesheet is cached for good: its address changes with every build.
+- Pages are compressed (gzip) and never cached, so going back shows a page as it is now, with the articles you opened marked read; when you hide read articles, the last ones you opened from that page stay a while (see Settings). The stylesheet is cached for good: its address changes with every build. A page's first four images load at once, the others as they come into view.
 - Articles open in your browser at the site itself. Courant sends sites no referrer.
 - Build output and the database go to `build.nosync` and `data.nosync` folders, which iCloud Drive doesn't sync.
 
