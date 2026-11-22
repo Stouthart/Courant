@@ -525,8 +525,9 @@ func TestStaticAddresses(t *testing.T) {
 	}
 }
 
-// TestHideRead checks Settings › Read articles: Hide leaves the read ones out of All, a folder and a feed, and out
-// of the counts the pager shows, but not out of Favourites; Show forgets the choice; an unknown value is refused.
+// TestHideRead checks Settings › Read articles: Hide, the default and the left one, leaves the read ones out of All,
+// a folder and a feed, and out of the counts the pager shows, but not out of Favourites; Show is the one choice kept
+// in a cookie; a cookie from before, "hide", still hides; an unknown value is refused.
 func TestHideRead(t *testing.T) {
 	st := newTestStore(t)
 	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
@@ -536,10 +537,10 @@ func TestHideRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
-	get := func(path string, hide bool) string {
+	get := func(path, read string) string {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
-		if hide {
-			r.AddCookie(&http.Cookie{Name: "read", Value: "hide"})
+		if read != "" {
+			r.AddCookie(&http.Cookie{Name: "read", Value: read})
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
@@ -547,24 +548,30 @@ func TestHideRead(t *testing.T) {
 	}
 	feedPage := "/news/" + slug("Feed https://example.com/feed") // as mustFeed names it
 	for _, path := range []string{"/", "/news", feedPage} {
-		if page := get(path, false); !strings.Contains(page, ">Read one<") || !strings.Contains(page, ">Unread one<") {
+		for _, read := range []string{"", "hide"} {
+			if page := get(path, read); strings.Contains(page, ">Read one<") || !strings.Contains(page, ">Unread one<") {
+				t.Errorf("%s, read=%q: the read one shows, or the unread one doesn't", path, read)
+			}
+		}
+		if page := get(path, "show"); !strings.Contains(page, ">Read one<") || !strings.Contains(page, ">Unread one<") {
 			t.Errorf("%s, showing read articles: not both", path)
 		}
-		if page := get(path, true); strings.Contains(page, ">Read one<") || !strings.Contains(page, ">Unread one<") {
-			t.Errorf("%s, hiding read articles: the read one shows, or the unread one doesn't", path)
-		}
 	}
-	if page := get("/favourites", true); !strings.Contains(page, ">Read one<") {
+	if page := get("/favourites", ""); !strings.Contains(page, ">Read one<") {
 		t.Error("Favourites left out a read favourite")
 	}
 	if _, err := st.markRead(2); err != nil {
 		t.Fatal(err)
 	}
-	if page := get("/", true); !strings.Contains(page, `<p class="empty">No unread articles.</p>`) {
+	if page := get("/", ""); !strings.Contains(page, `<p class="empty">No unread articles.</p>`) {
 		t.Error("all read and hidden: not \"No unread articles.\"")
 	}
-	if page := get("/settings", true); !strings.Contains(page, `class="seg on" name="read" value="hide"`) {
-		t.Error("Settings doesn't show Hide as chosen")
+	hide := `<button class="seg on" name="read" value="hide" aria-pressed="true">Hide</button>`
+	if page := get("/settings", ""); !strings.Contains(page, hide+"\n"+`<button class="seg" name="read" value="show"`) {
+		t.Error("Settings doesn't show Hide first and chosen by default")
+	}
+	if page := get("/settings", "show"); !strings.Contains(page, `class="seg on" name="read" value="show"`) {
+		t.Error("Settings doesn't show Show as chosen")
 	}
 	post := func(value string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/settings/read", strings.NewReader("read="+value))
@@ -573,21 +580,22 @@ func TestHideRead(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		return rec
 	}
-	if c := post("hide").Result().Cookies(); len(c) != 1 || c[0].Name != "read" || c[0].Value != "hide" || c[0].MaxAge <= 0 {
-		t.Errorf("Hide set %+v", c)
+	if c := post("show").Result().Cookies(); len(c) != 1 || c[0].Name != "read" || c[0].Value != "show" || c[0].MaxAge <= 0 {
+		t.Errorf("Show set %+v", c)
 	}
-	if c := post("show").Result().Cookies(); len(c) != 1 || c[0].Name != "read" || c[0].MaxAge >= 0 {
-		t.Errorf("Show set %+v; want the cookie forgotten", c)
+	if c := post("hide").Result().Cookies(); len(c) != 1 || c[0].Name != "read" || c[0].MaxAge >= 0 {
+		t.Errorf("Hide set %+v; want the cookie forgotten", c)
 	}
 	if rec := post("maybe"); rec.Code != http.StatusBadRequest {
 		t.Errorf("read=maybe: %d, want 400", rec.Code)
 	}
 }
 
-// TestKeptForHearts checks that with read articles hidden, an article opened from a page stays on that page, read,
-// so Back finds it there for its heart: also after the heart, and after a visit to another page, but not on that
-// other page. Ten at most, an article opened from another page starts anew, and Refresh lets go of them. Without
-// Hide, or without the page it came from, nothing is kept.
+// TestKeptForHearts checks that with read articles hidden, an article opened from a list stays on that list, read, so
+// Back finds it there for its heart, also after the heart, on a later page of the list, and after a visit to Settings
+// or Feeds; but showing another list (All, another folder, Favourites, the search bar, a search) or Refresh lets go of
+// them. The cookie has no expiry, keeps keptMax at most, and an article opened from another list starts anew. Without
+// Hide, or without the list it came from, nothing is kept.
 func TestKeptForHearts(t *testing.T) {
 	st := newTestStore(t)
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -618,7 +626,7 @@ func TestKeptForHearts(t *testing.T) {
 		return id
 	}
 	h := newWeb(st, f, &backups{st: st, dir: t.TempDir()}).routes()
-	jar := map[string]string{"read": "hide"}
+	jar := map[string]string{} // no read cookie: Hide, the default
 	do := func(method, target string, form url.Values) *httptest.ResponseRecorder {
 		t.Helper()
 		var body io.Reader
@@ -678,10 +686,10 @@ func TestKeptForHearts(t *testing.T) {
 	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`href="/read/%d?back=%%2fnews"`, n0)) {
 		t.Fatal("hiding read articles, a card's link doesn't name its page")
 	}
-	if c := open("News 0", "/news").Result().Cookies(); len(c) != 1 || c[0].MaxAge != 15*60 {
-		t.Errorf("opened from /news: %+v; want kept for 15 minutes", c)
+	if c := open("News 0", "/news").Result().Cookies(); len(c) != 1 || c[0].MaxAge != 0 || !c[0].Expires.IsZero() {
+		t.Errorf("opened from /news: %+v; want a cookie without expiry", c)
 	}
-	if c := jar["kept"]; c != fmt.Sprintf("%%2Fnews|%d", n0) {
+	if c := jar["kept"]; c != fmt.Sprintf("%s|%d", keptKey("/news"), n0) || len(keptKey("/news")) != 32 {
 		t.Fatalf("opened from /news: kept=%q", c)
 	}
 	// The acceptance test: Back to the page, the article is there, read, and its heart works and keeps it there.
@@ -695,48 +703,147 @@ func TestKeptForHearts(t *testing.T) {
 	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`formaction="/favourites/%d" name="on" value="0"`, n0)) {
 		t.Error("after its heart: not there as a favourite")
 	}
-	hides("/", "News 0") // another page doesn't show it, and a visit there doesn't let go of it
-	hides("/music", "News 0")
-	shows("/news", "News 0")
-	open("Music 0", "/") // another page's article starts anew, though All holds News 0 too
-	hides("/", "News 0")
-	hides("/news", "News 0")
+	if rec := do(http.MethodPost, fmt.Sprintf("/favourites/%d", n0), url.Values{"on": {"0"}, "back": {"/news"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("its heart off again: %d", rec.Code) // so Favourites, below, doesn't show it as one
+	}
+	for _, path := range []string{"/settings", "/feeds", fmt.Sprintf("/news?before=%d-%d", now+60, id("News 11")+1)} {
+		do(http.MethodGet, path, nil) // not another list: Settings, Feeds, a page of this one
+		shows("/news", "News 0")
+	}
+	q := url.Values{"q": {"nomatch"}}.Encode() // a search shows read ones too, so one that finds nothing
+	for _, other := range []string{"/", "/music", "/favourites", "/search", "/search?" + q} {
+		open("News 0", "/news")
+		hides(other, "News 0") // another list doesn't show it, and showing it lets go
+		if _, ok := jar["kept"]; ok {
+			t.Errorf("%s didn't let go of the kept ones", other)
+		}
+		hides("/news", "News 0")
+	}
+	open("News 0", "/news")
+	open("Music 0", "/") // another list's article starts anew
 	shows("/", "Music 0")
-	for k := range 12 { // the last ten stay: News 2 to 11
+	hides("/", "News 0")
+	for k := range 12 { // all twelve stay: the cap, keptMax, is far off
 		open(fmt.Sprintf("News %d", k), "/news")
 	}
-	if c := jar["kept"]; strings.Count(c, ".") != keptMax-1 {
-		t.Errorf("after twelve opened: kept=%q, want the last %d", c, keptMax)
+	shows("/news", "News 0", "News 5", "News 11")
+	if c := jar["kept"]; strings.Count(c, ".") != 11 {
+		t.Errorf("after twelve opened: kept=%q, want all twelve", c)
 	}
-	open("News 5", "/news") // again: the newest now, not a second copy that pushes News 2 out
-	shows("/news", "News 2")
-	open("News 0", "/news") // so the oldest, News 2, goes
-	shows("/news", "News 0", "News 3", "News 5", "News 11")
-	hides("/news", "News 1", "News 2")
-	shows(fmt.Sprintf("/news?before=%d-%d", now-4*60, id("News 4")), "News 5", "News 11") // a later page keeps them too
+	open("News 5", "/news") // again: the newest now, not a second copy
+	if c := jar["kept"]; strings.Count(c, ".") != 11 || !strings.HasSuffix(c, fmt.Sprintf(".%d", id("News 5"))) {
+		t.Errorf("News 5 again: kept=%q", c)
+	}
+	var many []string
+	for k := range keptMax + 5 {
+		many = append(many, fmt.Sprint(100000+k))
+	}
+	jar["kept"] = keptKey("/news") + "|" + strings.Join(many, ".") // past the cap: the oldest go
+	open("News 1", "/news")
+	if c := jar["kept"]; strings.Count(c, ".") != keptMax-1 || !strings.HasSuffix(c, fmt.Sprintf(".%d", id("News 1"))) {
+		t.Errorf("past the cap: %d kept, want %d with News 1 last", strings.Count(c, ".")+1, keptMax)
+	}
+	open("News 2", "/news")
 	if rec := do(http.MethodPost, "/refresh", url.Values{"back": {"/news"}, "folder": {fmt.Sprint(news.Int64)}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("Refresh: %d", rec.Code)
 	}
 	if _, ok := jar["kept"]; ok {
 		t.Error("Refresh didn't let go of the kept ones")
 	}
-	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, "No unread articles.") {
-		t.Error("after Refresh, read ones still show")
-	}
-	open("Music 0", "") // no page it came from
+	hides("/news", "News 2")
+	open("Music 0", "") // no list it came from
 	if _, ok := jar["kept"]; ok {
-		t.Error("opened without its page, it's kept")
+		t.Error("opened without its list, it's kept")
 	}
-	jar["kept"] = fmt.Sprintf("%%2Fnews|x.%d", id("News 1")) // not ours: as none, not half
-	hides("/news", "News 1")
+	jar["kept"] = fmt.Sprintf("%s|x.%d", keptKey("/news"), id("News 3")) // not ours: as none, not half
+	hides("/news", "News 3")
 	delete(jar, "kept")
-	delete(jar, "read") // showing read articles: plain links, and nothing kept
+	jar["read"] = "show" // showing read articles: plain links, and nothing kept
 	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`href="/read/%d"`, n0)) {
 		t.Error("showing read articles, a card's link names its page")
 	}
-	open("News 1", "/news")
+	open("News 4", "/news")
 	if _, ok := jar["kept"]; ok {
 		t.Error("showing read articles, an opened one is kept")
+	}
+}
+
+// TestKeptBackgroundRequests checks that a request no one made by going there, a HEAD, a prefetch or a fetch that
+// isn't a navigation, neither lets go of the kept articles nor, for an article's link, marks it read or keeps it; the
+// link is still where it leads.
+func TestKeptBackgroundRequests(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	if _, err := st.addItems(fid, []newItem{{GUID: "a", Title: "Article", Link: "https://example.com/a", Published: 1000}}); err != nil {
+		t.Fatal(err)
+	}
+	h := newWeb(st, nil, nil).routes()
+	for _, tc := range []struct {
+		method, header, value string
+	}{
+		{http.MethodHead, "", ""},
+		{http.MethodGet, "Sec-Purpose", "prefetch;prerender"},
+		{http.MethodGet, "Purpose", "prefetch"},
+		{http.MethodGet, "Sec-Fetch-Mode", "no-cors"},
+	} {
+		t.Run(tc.method+"/"+tc.header, func(t *testing.T) {
+			for _, path := range []string{"/search", "/favourites", "/read/1?back=/news"} {
+				if _, err := st.db.Exec(`UPDATE items SET read = 0 WHERE id = 1`); err != nil {
+					t.Fatal(err)
+				}
+				r := httptest.NewRequest(tc.method, path, nil)
+				if tc.header != "" {
+					r.Header.Set(tc.header, tc.value)
+				}
+				r.AddCookie(&http.Cookie{Name: "kept", Value: keptKey("/news") + "|1"})
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, r)
+				if rec.Header().Get("Set-Cookie") != "" {
+					t.Errorf("%s changed the kept cookie", path)
+				}
+				if path == "/read/1?back=/news" && rec.Header().Get("Location") != "https://example.com/a" {
+					t.Errorf("%s did not resolve the article link", path)
+				}
+				var read bool
+				if err := st.ro.QueryRow(`SELECT read FROM items WHERE id = 1`).Scan(&read); err != nil || read {
+					t.Errorf("%s changed read state: %v, %v", path, read, err)
+				}
+			}
+		})
+	}
+	r := httptest.NewRequest(http.MethodGet, "/search", nil) // and a navigation does let go
+	r.Header.Set("Sec-Fetch-Mode", "navigate")
+	r.AddCookie(&http.Cookie{Name: "kept", Value: keptKey("/news") + "|1"})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if c := rec.Result().Cookies(); len(c) != 1 || c[0].Name != "kept" || c[0].MaxAge >= 0 {
+		t.Errorf("going to the search bar kept the kept cookie: %v", c)
+	}
+}
+
+// TestKeptLongListPath checks that the kept cookie stays small for a list with a very long address, and still works.
+func TestKeptLongListPath(t *testing.T) {
+	st := newTestStore(t)
+	name := strings.Repeat("界", 500)
+	fid := mustFeed(t, st, mustFolder(t, st, name), "https://example.com/feed")
+	if _, err := st.addItems(fid, []newItem{{GUID: "a", Title: "Article", Link: "https://example.com/a", Published: 1000}}); err != nil {
+		t.Fatal(err)
+	}
+	h := newWeb(st, nil, nil).routes()
+	path := "/" + name
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/read/1?"+url.Values{"back": {path}}.Encode(), nil))
+	if header := rec.Header().Get("Set-Cookie"); len(header) == 0 || len(header) >= 200 {
+		t.Fatalf("keeping an article from a long folder gave a %d-byte Set-Cookie header", len(header))
+	}
+	r := httptest.NewRequest(http.MethodGet, (&url.URL{Path: path}).EscapedPath(), nil)
+	for _, c := range rec.Result().Cookies() {
+		r.AddCookie(c)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if !strings.Contains(rec.Body.String(), `id="c1" class="card read"`) {
+		t.Errorf("returning to the long folder did not show the kept article (HTTP %d)", rec.Code)
 	}
 }
 
@@ -951,5 +1058,37 @@ func BenchmarkPages(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// TestReadHead checks that a HEAD of an article's link, from a link checker or a prefetch, learns where it leads but
+// marks nothing read; the GET a tap sends does.
+func TestReadHead(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "Tech"), "https://example.com/feed")
+	if _, err := st.addItems(fid, []newItem{{GUID: "1", Title: "One", Link: "https://example.com/1"}}); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := st.db.QueryRow(`SELECT id FROM items`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	h := newWeb(st, nil, nil).routes()
+	read := func() (r bool) {
+		st.db.QueryRow(`SELECT read FROM items WHERE id = ?`, id).Scan(&r)
+		return r
+	}
+	for _, method := range []string{http.MethodHead, http.MethodGet} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(method, fmt.Sprintf("/read/%d?back=/", id), nil)
+		r.AddCookie(&http.Cookie{Name: "read", Value: "hide"})
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "https://example.com/1" {
+			t.Errorf("%s: %d %v", method, rec.Code, rec.Header())
+		}
+		kept := strings.Contains(rec.Header().Get("Set-Cookie"), "kept=")
+		if want := method == http.MethodGet; read() != want || kept != want {
+			t.Errorf("%s: read %v, kept %v; want %v", method, read(), kept, want)
+		}
 	}
 }

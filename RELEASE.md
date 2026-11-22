@@ -1,8 +1,17 @@
-<!-- 1.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 2.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 2.0 - November 2026
+
+- **Image cache:** the cards' images come through Courant. The first time one is shown, Courant fetches it from its site and keeps a copy for 30 days, which every device gets from then on. Your browser asks no other site for anything, not even for an image Courant can't fetch, which then doesn't show; an `http://` image comes over HTTPS like the page, and an image crosses the internet once, only when someone looks at it. The copies take up to 5 GB (`-images`; the oldest go first past it, and `-images 0` turns the cache off), and when the drive has less than 1 GB free, new images still show without being written to the cache.
+- **Images** in Settings: **Courant**, the default, or **Sites**, per device, with how many images Courant keeps, their size and the most they may take.
+- **Read articles: Hide is the default.** Every setting now has its default as the left button: Hide, Courant, System.
+- **Opened articles stay until you switch:** with read articles hidden, the ones you opened from a list stay on it, read, for a heart, until you go to another list (folder, feed, All, Favourites or Search) or Refresh, rather than for 15 minutes.
+- **Settings' buttons** are all one width, a third of the row, as Appearance's three, so a pair no longer stretches across the card.
+- **Sturdier:** checking an article's link, as link checkers and browser prefetches do, no longer marks it read, and a prefetch of another list no longer lets go of the articles you just opened. The list those are kept for takes a fixed few bytes in its cookie, however long its name.
 
 ## 1.5 - November 2026
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"errors"
@@ -38,6 +39,7 @@ type web struct {
 	st        *store
 	f         *fetcher
 	bk        *backups
+	img       *imageCache // nil: the cards show their images from the sites
 	tpl       *template.Template
 	static    http.Handler
 	assetHash string // all static files' hash, in their addresses, so a new build's stylesheet or icon isn't cached
@@ -54,6 +56,7 @@ type page struct {
 	Feed       int64  // the one feed shown, or 0
 	Favourites bool   // the Favourites page
 	HideRead   bool   // the device hides read articles (Settings), and this page leaves them out
+	SiteImages bool   // the device has its images from the sites, not from Courant (Settings)
 	Search     bool   // the search page; Folder is the folder it searches, 0 for all
 	Query      string // its words, as typed
 	Close      string // where its magnifier closes it to: the folder it searches, or All
@@ -73,22 +76,23 @@ type page struct {
 	Feeds      []feedRow
 	// The feeds pages.
 	FolderList []folderRow
-	Edit       feedRow  // the feed an edit page shows
-	Sel        int64    // the folder the folder list has selected
-	Form       addForm  // the Add form's values, kept after an error
-	Choices    []choice // several feeds found on one page, to pick from
-	Note       string   // a short confirmation after a change
-	Err        string   // what went wrong with a form
-	Groups     []group  // the feeds page's folders with their feeds
-	Open       string   // the group to show open, from ?open=
-	Back       string   // where an edit page's back arrow goes, or the page a search was opened on
-	Totals     totals   // the Settings page's Feeds card
-	Failing    int      // the feeds whose last check failed: the article pages' gear says so (index)
+	Edit       feedRow    // the feed an edit page shows
+	Sel        int64      // the folder the folder list has selected
+	Form       addForm    // the Add form's values, kept after an error
+	Choices    []choice   // several feeds found on one page, to pick from
+	Note       string     // a short confirmation after a change
+	Err        string     // what went wrong with a form
+	Groups     []group    // the feeds page's folders with their feeds
+	Open       string     // the group to show open, from ?open=
+	Back       string     // where an edit page's back arrow goes, or the page a search was opened on
+	Totals     totals     // the Settings page's Feeds card
+	Cache      *cacheInfo // and its Images card; nil without a cache
+	Failing    int        // the feeds whose last check failed: the article pages' gear says so (index)
 }
 
 func newWeb(st *store, f *fetcher, bk *backups) *web {
 	tpl := template.Must(template.New("").Funcs(template.FuncMap{
-		"age": age, "ago": ago, "every": every, "when": when, "num": num,
+		"age": age, "ago": ago, "every": every, "when": when, "num": num, "size": size,
 		"version": func() string { return version },
 	}).ParseFS(webFS, "web/*.html"))
 	static, err := fs.Sub(webFS, "web/static")
@@ -135,6 +139,8 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("GET /settings", w.settings)
 	mux.HandleFunc("POST /settings/theme", w.setTheme)
 	mux.HandleFunc("POST /settings/read", w.setRead)
+	mux.HandleFunc("POST /settings/images", w.setImages)
+	mux.Handle("GET /img/{id}/{key}", w.img) // without the cache, every address there is a 404
 	// One level of files: /static/{file} is more specific than /{slug}/{feed}, where a /static/ prefix would clash.
 	mux.Handle("GET /static/{file}", http.StripPrefix("/static", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		// An address carrying the static files' hash may be kept for good: the next build's has another. The
@@ -238,6 +244,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			p.Path += "?" + v.Encode()
 		}
 		if sc.search, sc.folder = ftsQuery(q), fid; sc.search == "" { // no words yet: the search bar alone
+			keptOn(rw, r, p.Path)
 			w.render(rw, r, "index", p)
 			return
 		}
@@ -280,7 +287,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	// and a search, which looks for read ones too.
 	sc.unread = !sc.favourites && !p.Search && hideRead(r)
 	p.HideRead = sc.unread
-	if list, ids := kept(r); sc.unread && list == p.Path { // the ones just opened from here stay, for their hearts
+	if ids := keptOn(rw, r, p.Path); sc.unread { // the ones just opened from here stay, for their hearts
 		sc.kept = ids
 	}
 	if p.Count, p.Unread, err = w.st.counts(sc, p.Folders, names); err != nil {
@@ -301,8 +308,12 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	eager := eagerImages // the first screen's images, the largest things on it, load at once
+	cached := !siteImages(r)
 	for i := range p.Cards {
 		p.Cards[i].FeedPath = paths[p.Cards[i].FeedID].Path
+		if cached {
+			p.Cards[i].Image = w.img.addr(p.Cards[i].ID, p.Cards[i].Image)
+		}
 		if eager > 0 && p.Cards[i].Image != "" {
 			p.Cards[i].Eager, eager = true, eager-1
 		}
@@ -400,15 +411,22 @@ func (w *web) favourite(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, fmt.Sprintf("%s#c%d", back(r), id), http.StatusSeeOther)
 }
 
-// read marks an item read and sends the browser on to the article. Opened from a page that hides read articles
-// (back), it stays on that page for a while (keep), so going back finds it there.
+// read marks an item read and sends the browser on to the article. Opened from a list that hides read articles
+// (back), it stays on that list until another list is shown or Refresh (keep, keptOn), so going back finds it there.
+// A request that isn't someone opening it (navigation), such as a link checker's HEAD or a browser's prefetch, only
+// learns where it leads: nothing is marked or kept.
 func (w *web) read(rw http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		home(rw, r)
 		return
 	}
-	link, err := w.st.markRead(id)
+	opened := navigation(r)
+	look := w.st.markRead
+	if !opened {
+		look = w.st.itemLink
+	}
+	link, err := look(id)
 	if errors.Is(err, sql.ErrNoRows) { // pruned since the page was shown
 		home(rw, r)
 		return
@@ -417,10 +435,19 @@ func (w *web) read(rw http.ResponseWriter, r *http.Request) {
 		w.fail(rw, err)
 		return
 	}
-	if hideRead(r) && r.URL.Query().Has("back") {
+	if opened && hideRead(r) && r.URL.Query().Has("back") {
 		keep(rw, r, back(r), id)
 	}
 	http.Redirect(rw, r, link, http.StatusSeeOther)
+}
+
+// navigation tells a page someone goes to from one fetched without them: a HEAD, a prefetch (Sec-Purpose, or the
+// older Purpose), or a fetch that isn't a navigation (Sec-Fetch-Mode). A browser that sends none of these headers
+// is taken at its word, as one that goes there.
+func navigation(r *http.Request) bool {
+	mode := r.Header.Get("Sec-Fetch-Mode")
+	return r.Method == http.MethodGet && (mode == "" || mode == "navigate") && r.Header.Get("Sec-Purpose") == "" &&
+		!strings.EqualFold(r.Header.Get("Purpose"), "prefetch")
 }
 
 // readAll is a folder's Mark as read, on the Feeds page: its unread articles read, up to the newest the page knew of
@@ -463,9 +490,9 @@ func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 type totals struct{ Feeds, Unread, Failing int }
 
 // settings is the Settings page: the way to Feeds (from two columns up, as on a phone there's none), with the
-// totals, and Appearance.
+// totals, Read articles, Images with the cache's size, and Appearance.
 func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
-	p := page{Title: "Settings", Path: "/settings", HideRead: hideRead(r)}
+	p := page{Title: "Settings", Path: "/settings", HideRead: hideRead(r), SiteImages: siteImages(r), Cache: w.img.info()}
 	var err error
 	if p.Totals, err = w.st.feedTotals(); err != nil {
 		w.fail(rw, err)
@@ -488,12 +515,12 @@ func (w *web) setTheme(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, "/settings", http.StatusSeeOther)
 }
 
-// setRead saves Read articles, so each device keeps its own choice; Show, the default, forgets it.
+// setRead saves Read articles, so each device keeps its own choice; Hide, the default, forgets it.
 func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("read") {
-	case "hide":
-		setChoice(rw, r, "read", "hide")
 	case "show":
+		setChoice(rw, r, "read", "show")
+	case "hide":
 		setChoice(rw, r, "read", "")
 	default:
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
@@ -502,33 +529,45 @@ func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, "/settings", http.StatusSeeOther)
 }
 
-// hideRead is the device's Read articles choice: true to leave the read ones out of the article pages.
-func hideRead(r *http.Request) bool {
-	c, err := r.Cookie("read")
-	return err == nil && c.Value == "hide"
+// setImages saves Images, so each device keeps its own choice; Courant, the default, forgets it.
+func (w *web) setImages(rw http.ResponseWriter, r *http.Request) {
+	switch r.FormValue("images") {
+	case "sites":
+		setChoice(rw, r, "images", "sites")
+	case "courant":
+		setChoice(rw, r, "images", "")
+	default:
+		http.Error(rw, "Bad form.", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(rw, r, "/settings", http.StatusSeeOther)
 }
 
-// keptMax is how many read articles a page that hides them keeps on show at most; keptAge is how long after the last
-// one was opened.
-const (
-	keptMax = 10
-	keptAge = 15 * time.Minute
-)
+// siteImages is the device's Images choice: true to have the images from the sites, not from Courant's cache.
+func siteImages(r *http.Request) bool {
+	c, err := r.Cookie("images")
+	return err == nil && c.Value == "sites"
+}
 
-// kept is the page (its path, no cursor) that a device that hides read articles last opened articles from, and their
-// ids, newest last. They stay on that page, read now, until Refresh, an article opened from another page, or
-// keptAge, so Back finds them there for a heart. The cookie holds the path query-escaped, a bar, and the ids with
-// dots between.
+// hideRead is the device's Read articles choice: true, the default, to leave the read ones out of the article pages.
+// A cookie from before Hide was the default says "hide", which means the same.
+func hideRead(r *http.Request) bool {
+	c, err := r.Cookie("read")
+	return err != nil || c.Value != "show"
+}
+
+// keptMax is how many read articles a list that hides them keeps on show at most: a bound on the cookie's size.
+const keptMax = 100
+
+// kept is the list that a device that hides read articles last opened articles from, as its key (keptKey), and their
+// ids, newest last. They stay on that list, read now, until another list is shown or Refresh (keptOn), so Back finds
+// them there for a heart. The cookie holds the key, a bar, and the ids with dots between.
 func kept(r *http.Request) (string, []int64) {
 	c, err := r.Cookie("kept")
 	if err != nil {
 		return "", nil
 	}
-	esc, list, _ := strings.Cut(c.Value, "|")
-	path, err := url.QueryUnescape(esc)
-	if err != nil {
-		return "", nil
-	}
+	key, list, _ := strings.Cut(c.Value, "|")
 	var ids []int64
 	for s := range strings.SplitSeq(list, ".") {
 		id, err := strconv.ParseInt(s, 10, 64)
@@ -537,14 +576,37 @@ func kept(r *http.Request) (string, []int64) {
 		}
 		ids = append(ids, id)
 	}
-	return path, ids[max(0, len(ids)-keptMax):]
+	return key, ids[max(0, len(ids)-keptMax):]
 }
 
-// keep adds an article opened from list to the ones that page keeps on show (kept), or starts them anew for another
-// page. One opened again moves to the end; past keptMax the oldest goes.
+// keptKey names a list (its path, no cursor) in the kept cookie: the first half of the path's SHA-256, in hex, so the
+// cookie stays small however long a folder's or feed's name, and the ids are what keptMax bounds.
+func keptKey(path string) string {
+	sum := sha256.Sum256([]byte(path))
+	return fmt.Sprintf("%x", sum[:16])
+}
+
+// keptOn is what the list at path keeps on show of the articles opened from it (kept). Going to another list, another
+// folder or feed, All, Favourites or a search, lets them go; another page of the same list doesn't, and neither does
+// a request no one made by going there (navigation), such as a prefetch.
+func keptOn(rw http.ResponseWriter, r *http.Request, path string) []int64 {
+	list, ids := kept(r)
+	if list == keptKey(path) {
+		return ids
+	}
+	if list != "" && navigation(r) {
+		setChoice(rw, r, "kept", "")
+	}
+	return nil
+}
+
+// keep adds an article opened from list to the ones that list keeps on show (kept), or starts them anew for another
+// list. One opened again moves to the end; past keptMax the oldest goes. The cookie has no expiry: it lasts until
+// another list or Refresh lets it go, or the browser closes.
 func keep(rw http.ResponseWriter, r *http.Request, list string, id int64) {
-	path, ids := kept(r)
-	if path != list {
+	key := keptKey(list)
+	previous, ids := kept(r)
+	if previous != key {
 		ids = nil
 	}
 	ids = append(slices.DeleteFunc(ids, func(k int64) bool { return k == id }), id)
@@ -553,8 +615,8 @@ func keep(rw http.ResponseWriter, r *http.Request, list string, id int64) {
 	for i, k := range ids {
 		v[i] = strconv.FormatInt(k, 10)
 	}
-	http.SetCookie(rw, &http.Cookie{Name: "kept", Value: url.QueryEscape(list) + "|" + strings.Join(v, "."), Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil, MaxAge: int(keptAge / time.Second)})
+	http.SetCookie(rw, &http.Cookie{Name: "kept", Value: key + "|" + strings.Join(v, "."), Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
 }
 
 // setChoice keeps a device's setting in a cookie for ten years; an empty value forgets it.
@@ -578,7 +640,7 @@ func theme(r *http.Request) string {
 // reserved are the first path segments Courant uses itself, so no folder gets one as its address.
 var reserved = map[string]bool{
 	"all": true, "favourites": true, "feeds": true, "folders": true, "read": true, "read-all": true, "refresh": true, "search": true, "settings": true,
-	"static": true,
+	"img": true, "static": true,
 }
 
 // slug turns a folder name into its address: lower case, words joined by '-', so "Science & Tech" is science-tech.
@@ -723,6 +785,24 @@ func num(n int) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
+}
+
+// size writes a number of bytes as the disk's maker counts them, in thousands: 512 bytes, 18 kB, 9.5 MB, 1.8 GB.
+func size(n int64) string {
+	if n < 1000 {
+		return strconv.FormatInt(n, 10) + " bytes"
+	}
+	v, unit := float64(n)/1000, "kB"
+	for _, u := range []string{"MB", "GB", "TB"} {
+		if v < 999.5 {
+			break
+		}
+		v, unit = v/1000, u
+	}
+	if v < 9.95 {
+		return strconv.FormatFloat(v, 'f', 1, 64) + " " + unit
+	}
+	return strconv.FormatFloat(v, 'f', 0, 64) + " " + unit
 }
 
 // every formats an interval in seconds: 15m, 1h 30m, 6h.

@@ -401,8 +401,9 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 
 .segs { display: flex; gap: 8px; }
 
+/* Each a third of the row, the two gaps aside, as Appearance's three: a pair doesn't stretch across the card. */
 .seg {
-  flex: 1;
+  flex: 0 0 calc((100% - 16px) / 3);
   height: 40px; /* as tall as the pills */
   padding: 0 6px;
   border: 1.5px solid transparent;

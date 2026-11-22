@@ -966,6 +966,18 @@ func (s *store) refreshFolder(folder int64) error {
 	return err
 }
 
+// itemLink is one item's article address, without marking it read.
+func (s *store) itemLink(id int64) (link string, err error) {
+	err = s.ro.QueryRow(`SELECT link FROM items WHERE id = ?`, id).Scan(&link)
+	return link, err
+}
+
+// itemImage is one item's image address, for the image cache to fetch.
+func (s *store) itemImage(id int64) (image string, err error) {
+	err = s.ro.QueryRow(`SELECT image FROM items WHERE id = ?`, id).Scan(&image)
+	return image, err
+}
+
 // prune deletes items published before a unix time, read or not, but not the favourites.
 func (s *store) prune(before int64) error {
 	_, err := s.db.Exec(`DELETE FROM items WHERE published < ? AND favourite_at = 0`, before)

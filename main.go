@@ -17,7 +17,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "1.5"
+const version = "2.0"
 
 func main() {
 	addr := flag.String("addr", ":8843", "listen `address`")
@@ -27,7 +27,12 @@ func main() {
 	opml := flag.String("import", "", "import feeds from an OPML `file`, then exit")
 	delay := flag.Duration("delay", 30*time.Second, "wait before the first refresh, so the clock can sync after a boot")
 	backupDir := flag.String("backups", "", "`folder` for dated OPML backups of the feed list (default: backups next to the database)")
+	images := flag.String("images", imageLimit, "most the image cache, in images next to the database, may take (`size`, such as 500MB); 0 for none")
 	flag.Parse()
+	limit, err := parseSize(*images)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	st, err := openStore(*dbPath)
 	if err != nil {
@@ -52,10 +57,20 @@ func main() {
 
 	f := newFetcher(ctx, st)
 	go f.run(*delay)
+	w := newWeb(st, f, bk)
+	// The image cache, in images next to the database. Without it, the cards show their images from the sites.
+	if limit > 0 {
+		if img, err := newImageCache(ctx, st, f.tr, filepath.Join(filepath.Dir(*dbPath), "images"), limit); err != nil {
+			log.Print(err)
+		} else {
+			w.img = img
+			go img.run()
+		}
+	}
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           newWeb(st, f, bk).routes(),
+		Handler:           w.routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       time.Minute, // a request, body included: a slow one can't hold a connection
 		WriteTimeout:      time.Minute, // Refresh waits up to refreshWait for a pass
@@ -78,4 +93,7 @@ func main() {
 		log.Fatal(err)
 	}
 	f.stop() // let a running pass finish writing before the database closes
+	if w.img != nil {
+		w.img.stop()
+	}
 }
