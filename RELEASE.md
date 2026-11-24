@@ -1,8 +1,23 @@
-<!-- 2.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.0 - November 2026
+
+- **Sidebar:** on a wide screen, the folders in a sidebar, with their unread counts, under Favourites and All, and Settings at its foot, with how many in red while a feed is failing. The header keeps the page's name, with how many feeds All or a folder has, and Search and Refresh, in one row. Phones, tablets and narrower windows keep the chips and the gear, with the app's icon leading their header as the way to All.
+- **Cards of one width:** beside the sidebar two or three cards, each the same width and lined up with the header; without it, one to three across, filling the width.
+- **List:** the articles as rows with a small picture, title and source, to skim more at once, per device: View in Settings, or the toggle beside the magnifier wherever two cards fit across (⌃⌥V).
+- **Keyboard shortcuts** listed in Settings.
+- **Settings remembers where you were:** its back arrow beside the sidebar, Settings at the sidebar's foot, a phone's lit gear and ⌃⌥, again go back to the page it was opened from, also after a choice there.
+- **Counts that say what they count:** "12 feeds" in the heading of All and a folder, "8 unread" on a feed's page, "156 found" on a search.
+- **The way back in the heading:** above a feed, its folder leads back to it.
+- **A larger icon** in the Dock and on a home screen: the symbol fills the tile, as the other apps' do, also at the Mac's 1024 px.
+- **Easier to tap and to see:** chips and the search bar 40px tall, as the icons; focus rings whole around the chips and inside the sidebar's card; the blue buttons (Add, Save, Manage feeds) darken under the pointer, keeping their white text readable.
+- **Solid title bar** in Safari on a Mac, also as an app in the Dock, where the articles used to show through it.
+- **Settings and Feeds** as wide as the cards, their cards 16px apart and 16px inside, as everywhere.
+- **Sturdier:** over HTTPS the browser keeps to HTTPS for Courant's name (HSTS); stopping lets the requests still running finish before the database closes; `-cert` and `-key` must come together; the OPML export and backups read the feeds in one go, in a fixed order, and backups are readable by their owner alone; a link to an article opened from another site no longer marks it read; a feed's link must name a host; an article a feed moves to a new link, under the same guid, takes the link with its text; Refresh pressed again while a check runs joins the one waiting rather than queue another, and a press while a pass is checking a feed checks that feed again afterwards (a Check now under way counts as that check); the HTML parser is updated for two security fixes.
 
 ## 2.0 - November 2026
 

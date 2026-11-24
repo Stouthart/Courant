@@ -17,7 +17,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "2.0"
+const version = "3.0"
 
 func main() {
 	addr := flag.String("addr", ":8843", "listen `address`")
@@ -29,6 +29,9 @@ func main() {
 	backupDir := flag.String("backups", "", "`folder` for dated OPML backups of the feed list (default: backups next to the database)")
 	images := flag.String("images", imageLimit, "most the image cache, in images next to the database, may take (`size`, such as 500MB); 0 for none")
 	flag.Parse()
+	if (*cert == "") != (*key == "") { // one alone would serve plain HTTP, or fail, without saying why
+		log.Fatal("-cert and -key go together")
+	}
 	limit, err := parseSize(*images)
 	if err != nil {
 		log.Fatal(err)
@@ -76,11 +79,12 @@ func main() {
 		WriteTimeout:      time.Minute, // Refresh waits up to refreshWait for a pass
 		IdleTimeout:       2 * time.Minute,
 	}
+	shutdown := make(chan error, 1) // the requests still running get up to 5 seconds before the database closes
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(sctx)
+		shutdown <- srv.Shutdown(sctx)
 	}()
 
 	log.Printf("courant listening on %s", *addr)
@@ -91,6 +95,12 @@ func main() {
 	}
 	if !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
+	}
+	if err := <-shutdown; err != nil {
+		log.Printf("HTTP shutdown: %v", err)
+		if err := srv.Close(); err != nil {
+			log.Printf("closing HTTP server: %v", err)
+		}
 	}
 	f.stop() // let a running pass finish writing before the database closes
 	if w.img != nil {

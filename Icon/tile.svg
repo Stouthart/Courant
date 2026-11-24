@@ -1,0 +1,19 @@
+<!-- Courant's icon as a tile, shown whole: the Mac's Dock, an iPhone's or iPad's home screen, a browser. The ground of
+     icon.svg as its launcher shows it (its middle 72 units, the same gradient); the symbol larger, at 2.8x: Material
+     Icons "rss_feed" (Apache 2.0), three fifths of the tile wide, as much of it as a wider symbol two thirds wide
+     covers, the waves in white, the dot in the dark theme's green. Icon/render.swift draws icon-192, icon-512,
+     icon-1024 and apple-touch-icon from it. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="18 18 72 72">
+  <defs>
+    <linearGradient id="ground" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="108" y2="108">
+      <stop offset="0" stop-color="#3A3B3D"/>
+      <stop offset="0.55" stop-color="#232426"/>
+      <stop offset="1" stop-color="#111213"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" fill="url(#ground)"/>
+  <g transform="translate(20.4 20.4) scale(2.8)">
+    <path fill="#FFFFFF" d="M4,4.44v2.83c7.03,0 12.73,5.7 12.73,12.73h2.83c0,-8.59 -6.97,-15.56 -15.56,-15.56zM4,10.1v2.83c3.9,0 7.07,3.17 7.07,7.07h2.83c0,-5.47 -4.43,-9.9 -9.9,-9.9z"/>
+    <circle fill="#73C991" cx="6.18" cy="17.82" r="2.18"/>
+  </g>
+</svg>

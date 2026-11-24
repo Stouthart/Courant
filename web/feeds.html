@@ -1,8 +1,8 @@
 {{define "feeds"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<div class="lead"><a class="icon" href="/settings" accesskey="," title="Settings · ⌃⌥," aria-label="Back to settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Feeds</span><span class="count">{{num (len .Feeds)}}</span></h1></div>
+<div class="lead">{{template "home"}}<a class="icon desk" href="/settings" accesskey="," title="Settings · ⌃⌥," aria-label="Back to settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Feeds</span><span class="count">{{num (len .Feeds)}}</span></h1></div>
 </div></header>
-<main class="list">
+<main class="cards">
 {{template "notes" .}}
 <section class="section" id="add">
 <h2>Add a feed</h2>
@@ -41,6 +41,4 @@
 </div>
 </section>
 </main>
-</body>
-</html>
-{{end}}
+{{template "bottom" .}}{{end}}

@@ -1,10 +1,11 @@
 {{define "index"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<h1>{{template "trail" .}}<span class="title">{{.Title}}</span>{{if .Search}}{{with .Count}}<span class="count">{{num .}}</span>{{end}}{{else}}{{with .Unread}}<span class="count">{{num .}}</span>{{end}}{{end}}</h1>
+<div class="lead">{{template "home"}}<h1>{{template "trail" .}}<span class="title">{{.Title}}</span>{{if .Search}}{{with .Count}}<span class="count">{{num .}} found</span>{{end}}{{else if .FeedCount}}<span class="count">{{num .FeedCount}} {{if eq .FeedCount 1}}feed{{else}}feeds{{end}}</span>{{else}}{{with .Unread}}<span class="count">{{num .}} unread</span>{{end}}{{end}}</h1></div>
 <div class="actions">
 {{if .Search}}<a class="icon on" href="{{.Close}}" accesskey="s" title="Close search · ⌃⌥S" aria-label="Close search">{{template "i-search"}}</a>{{else}}<a class="icon" href="/search?{{with .Folder}}folder={{.}}&amp;{{end}}back={{.Here}}" accesskey="s" title="Search · ⌃⌥S" aria-label="Search">{{template "i-search"}}</a>{{end}}
 <form method="post" action="/refresh"><input type="hidden" name="back" value="{{.Path}}">{{with .Folder}}<input type="hidden" name="folder" value="{{.}}">{{end}}<button class="icon" accesskey="r" title="Refresh · ⌃⌥R" aria-label="Refresh">{{template "i-refresh"}}</button></form>
-<a class="icon{{if .Failing}} warn{{end}}" href="/settings" accesskey="," title="Settings{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥," aria-label="Settings{{with .Failing}}, {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}}">{{template "i-settings"}}</a>
+<form class="wide" method="post" action="/settings/view"><input type="hidden" name="back" value="{{.Here}}"><button class="icon" name="view" value="{{if .List}}cards{{else}}list{{end}}" accesskey="v" title="{{if .List}}Cards{{else}}List{{end}} · ⌃⌥V" aria-label="Show as {{if .List}}cards{{else}}a list{{end}}">{{if .List}}{{template "i-grid"}}{{else}}{{template "i-list"}}{{end}}</button></form>
+<a class="icon phone{{if .Failing}} warn{{end}}" href="{{.SettingsLink}}" accesskey="," title="Settings{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥," aria-label="Settings{{with .Failing}}, {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}}">{{template "i-settings"}}</a>
 </div>
 {{if .Search}}<form class="find" method="get" action="/search" role="search">{{with .Back}}<input type="hidden" name="back" value="{{.}}">{{end}}
 <input type="search" name="q" value="{{.Query}}" maxlength="200" placeholder="Search" aria-label="Search words"{{if not .Query}} autofocus{{end}}>
@@ -12,13 +13,13 @@
 {{range .Folders}}<option value="{{.ID}}"{{if eq .ID $.Folder}} selected{{end}}>{{.Name}}</option>
 {{end}}</select>
 </form>
-{{else}}<nav class="chips">
+{{else}}<nav class="chips phone" aria-label="Folders">
 <a class="chip heart{{if .Favourites}} on{{end}}"{{if .Favourites}} aria-current="page"{{end}} href="/favourites" accesskey="f" title="Favourites · ⌃⌥F" aria-label="Favourites">{{if .Favourites}}{{template "i-heart-on"}}{{else}}{{template "i-heart"}}{{end}}</a>
 <a class="chip{{if and (eq .Folder 0) (not .Favourites)}} on{{end}}"{{if and (eq .Folder 0) (not .Favourites)}} aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/"{{if eq .NextChip "/"}} accesskey="k"{{else if eq .PrevChip "/"}} accesskey="j"{{end}}>All{{with .Total}}<span>{{num .}}</span>{{end}}</a>
 {{range .Folders}}<a class="chip{{if eq .ID $.Folder}} on{{end}}"{{if eq .ID $.Folder}} aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}"{{if eq (printf "/%s" .Slug) $.NextChip}} accesskey="k"{{else if eq (printf "/%s" .Slug) $.PrevChip}} accesskey="j"{{end}}>{{.Name}}{{with .Unread}}<span>{{num .}}</span>{{end}}</a>
 {{end}}</nav>
 {{end}}</div></header>
-<main class="grid">
+<main class="grid{{if .List}} rows{{end}}">
 {{range .Cards}}<article id="c{{.ID}}" class="card{{if .Read}} read{{end}}">
 {{if .Image}}<img src="{{.Image}}" alt=""{{if not .Eager}} loading="lazy"{{end}} decoding="async">{{end}}
 <div class="text"><h2><a class="open" href="/read/{{.ID}}{{if $.HideRead}}?back={{$.Path}}{{end}}">{{.Title}}</a></h2><p class="meta"><button class="fav{{if .Favourite}} on{{end}}" form="fav" formaction="/favourites/{{.ID}}" name="on" value="{{if .Favourite}}0{{else}}1{{end}}" aria-label="Favourite {{.Title}}" aria-pressed="{{.Favourite}}" title="{{if .Favourite}}Remove from Favourites{{else}}Add to Favourites{{end}}"></button><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
@@ -31,6 +32,4 @@
 <span class="meta">{{num .From}}–{{num .To}} of {{num .Count}}</span>
 {{with .Older}}<a class="icon" href="{{.}}" accesskey="n" title="Older · ⌃⌥N" aria-label="Older">{{template "i-next"}}</a>{{else}}<span class="icon off"></span>{{end}}
 </nav>{{end}}
-</body>
-</html>
-{{end}}
+{{template "bottom" .}}{{end}}

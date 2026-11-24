@@ -5,8 +5,6 @@ import (
 	"encoding/xml"
 	"io"
 	"os"
-	"slices"
-	"strings"
 )
 
 type outline struct {
@@ -70,26 +68,36 @@ func readOPML(st *store, r io.Reader) (int, error) {
 // writeOPML writes every feed as OPML: one outline per folder, A to Z, with its feeds in it; feeds without a
 // folder at the top. It carries no date, so two exports of the same feeds are the same bytes.
 func writeOPML(w io.Writer, st *store) error {
-	feeds, err := st.feedList(0)
+	rows, err := st.ro.Query(`SELECT COALESCE(fo.id, 0), COALESCE(fo.name, ''), f.title, f.url, f.site
+		FROM feeds f LEFT JOIN folders fo ON fo.id = f.folder_id
+		ORDER BY fo.id IS NULL, fo.name COLLATE NOCASE, fo.id, f.title COLLATE NOCASE, f.url`)
 	if err != nil {
 		return err
 	}
-	folders, err := st.folderList()
-	if err != nil {
-		return err
-	}
-	byFolder := map[int64][]outline{}
-	for _, f := range feeds {
-		byFolder[f.FolderID] = append(byFolder[f.FolderID], outline{Text: f.Title, Title: f.Title, Type: "rss",
-			XMLURL: f.URL, HTMLURL: f.Site})
-	}
+	defer rows.Close()
 	var body []outline
-	for _, fo := range folders {
-		if list := byFolder[fo.ID]; len(list) > 0 {
-			body = append(body, outline{Text: fo.Name, Title: fo.Name, Outlines: sortOutlines(list)})
+	var last int64
+	for rows.Next() {
+		var id int64
+		var folder string
+		o := outline{Type: "rss"}
+		if err := rows.Scan(&id, &folder, &o.Title, &o.XMLURL, &o.HTMLURL); err != nil {
+			return err
 		}
+		o.Text = o.Title
+		if id == 0 {
+			body = append(body, o)
+			continue
+		}
+		if id != last {
+			body = append(body, outline{Text: folder, Title: folder})
+			last = id
+		}
+		body[len(body)-1].Outlines = append(body[len(body)-1].Outlines, o)
 	}
-	body = append(body, sortOutlines(byFolder[0])...)
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	doc := struct {
 		XMLName  xml.Name  `xml:"opml"`
 		Version  string    `xml:"version,attr"`
@@ -106,12 +114,4 @@ func writeOPML(w io.Writer, st *store) error {
 	}
 	_, err = io.WriteString(w, "\n")
 	return err
-}
-
-// sortOutlines orders feeds by title, ignoring case; feedList sorts failing feeds first, which an export doesn't want.
-func sortOutlines(list []outline) []outline {
-	slices.SortStableFunc(list, func(a, b outline) int {
-		return cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title))
-	})
-	return list
 }

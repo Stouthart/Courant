@@ -49,6 +49,7 @@ type web struct {
 type page struct {
 	Title      string
 	Parent     string // the page above this one in the breadcrumb, such as Feeds above a feed; "" for none
+	Up         string // where Parent links: a feed's folder, or Feeds from a feed's edit page
 	V          string
 	Theme      string // "light" or "dark" from the device's cookie; "" follows the device
 	Path       string // where Refresh comes back to
@@ -56,6 +57,8 @@ type page struct {
 	Feed       int64  // the one feed shown, or 0
 	Favourites bool   // the Favourites page
 	HideRead   bool   // the device hides read articles (Settings), and this page leaves them out
+	List       bool   // the device shows the articles as a list, not as cards (Settings, or the header's toggle)
+	FeedCount  int    // All's or a folder's feeds, which its heading counts; 0 elsewhere
 	SiteImages bool   // the device has its images from the sites, not from Courant (Settings)
 	Search     bool   // the search page; Folder is the folder it searches, 0 for all
 	Query      string // its words, as typed
@@ -87,7 +90,39 @@ type page struct {
 	Back       string     // where an edit page's back arrow goes, or the page a search was opened on
 	Totals     totals     // the Settings page's Feeds card
 	Cache      *cacheInfo // and its Images card; nil without a cache
-	Failing    int        // the feeds whose last check failed: the article pages' gear says so (index)
+	Failing    int        // the feeds whose last check failed: the gear and the sidebar's Settings say so
+	Settings   bool       // Settings or a feeds page: the sidebar's Settings is the chosen row, no folder is
+}
+
+// SettingsLink is the way to Settings, with a way back to this page; on Settings itself, that way back, so a second
+// press closes it, as its back arrow does.
+func (p page) SettingsLink() string {
+	if p.Path == "/settings" {
+		return p.Back
+	}
+	here := p.Here
+	if here == "" {
+		here = p.Path
+	}
+	return "/settings?back=" + url.QueryEscape(here)
+}
+
+// side reads what the sidebar and the chips show, on every page: the folders with their unread counts, All's, and
+// the feeds failing, which turn the way to Settings to the warning colour. The feeds come back too, which the
+// article pages go on with.
+func (w *web) side(p *page) ([]feedName, error) {
+	fs, names, total, err := w.st.folders()
+	if err != nil {
+		return nil, err
+	}
+	withSlugs(fs)
+	p.Folders, p.Total = fs, total
+	for _, n := range names {
+		if n.Failing {
+			p.Failing++
+		}
+	}
+	return names, nil
 }
 
 func newWeb(st *store, f *fetcher, bk *backups) *web {
@@ -139,6 +174,7 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("GET /settings", w.settings)
 	mux.HandleFunc("POST /settings/theme", w.setTheme)
 	mux.HandleFunc("POST /settings/read", w.setRead)
+	mux.HandleFunc("POST /settings/view", w.setView)
 	mux.HandleFunc("POST /settings/images", w.setImages)
 	mux.Handle("GET /img/{id}/{key}", w.img) // without the cache, every address there is a 404
 	// One level of files: /static/{file} is more specific than /{slug}/{feed}, where a /static/ prefix would clash.
@@ -156,13 +192,17 @@ func (w *web) routes() http.Handler {
 	return http.NewCrossOriginProtection().Handler(headers(gzipped(mux)))
 }
 
-// headers adds the security headers every response gets: no scripts at all, and no referrer to the sites.
+// headers adds the security headers every response gets: no scripts at all, and no referrer to the sites; over
+// HTTPS, HSTS: the browser keeps to HTTPS for Courant's name for a year, its other names aside.
 func headers(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		hd := rw.Header()
 		hd.Set("Content-Security-Policy", csp)
 		hd.Set("Referrer-Policy", "no-referrer")
 		hd.Set("X-Content-Type-Options", "nosniff")
+		if r.TLS != nil { // over HTTPS only: a browser ignores it over HTTP, and a test copy on HTTP mustn't set it
+			hd.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		h.ServeHTTP(rw, r)
 	})
 }
@@ -180,21 +220,12 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p := page{Title: "All", Path: "/"}
-	var names []feedName
-	var err error
-	if p.Folders, names, p.Total, err = w.st.folders(); err != nil {
+	p := page{Title: "All", Path: "/", List: listView(r)}
+	names, err := w.side(&p)
+	if err != nil {
 		w.fail(rw, err)
 		return
 	}
-	// A failing feed turns the gear to the warning colour: it's the way to Settings, which counts them, and on to Feeds.
-	// The feeds were read already, for their counts.
-	for _, n := range names {
-		if n.Failing {
-			p.Failing++
-		}
-	}
-	withSlugs(p.Folders)
 	paths := feedPaths(p.Folders, names)
 	p.Here = r.URL.RequestURI()
 
@@ -266,7 +297,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			wantFeed := slug(feedSlug)
 			for fid, a := range paths {
 				if a.FolderID == p.Folder && a.Slug == wantFeed {
-					p.Feed, p.Parent, p.Title, p.Path = fid, p.Title, a.Title, a.Path
+					p.Feed, p.Parent, p.Up, p.Title, p.Path = fid, p.Title, p.Path, a.Title, a.Path
 				}
 			}
 			if p.Feed == 0 {
@@ -282,7 +313,22 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	p.NextChip, p.PrevChip = neighbours(p.Folders, p.Folder, p.Favourites)
+	if !p.Search { // a search isn't one of the folders: J and K are for the folders' own pages
+		p.NextChip, p.PrevChip = neighbours(p.Folders, p.Folder, p.Favourites)
+	}
+	// All's and a folder's heading says how many feeds it has, as its row in the sidebar or its chip has the unread
+	// count: a folder its own, All those whose articles it lists (in no folder, or in one that isn't left out of All).
+	if !p.Search && !p.Favourites && p.Feed == 0 {
+		inAll := map[int64]bool{0: true}
+		for _, fo := range p.Folders {
+			inAll[fo.ID] = fo.InAll
+		}
+		for _, n := range names {
+			if n.FolderID == p.Folder && p.Folder != 0 || p.Folder == 0 && inAll[n.FolderID] {
+				p.FeedCount++
+			}
+		}
+	}
 	// A device that hides read articles has them left out of every page but Favourites, where nearly all are read,
 	// and a search, which looks for read ones too.
 	sc.unread = !sc.favourites && !p.Search && hideRead(r)
@@ -442,9 +488,15 @@ func (w *web) read(rw http.ResponseWriter, r *http.Request) {
 }
 
 // navigation tells a page someone goes to from one fetched without them: a HEAD, a prefetch (Sec-Purpose, or the
-// older Purpose), or a fetch that isn't a navigation (Sec-Fetch-Mode). A browser that sends none of these headers
-// is taken at its word, as one that goes there.
+// older Purpose), a fetch that isn't a navigation (Sec-Fetch-Mode), or a visit from another site (Sec-Fetch-Site),
+// as a link elsewhere can make, which mustn't mark an article read either. A browser that sends none of these
+// headers is taken at its word, as one that goes there.
 func navigation(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "none", "same-origin":
+	default:
+		return false
+	}
 	mode := r.Header.Get("Sec-Fetch-Mode")
 	return r.Method == http.MethodGet && (mode == "" || mode == "navigate") && r.Header.Get("Sec-Purpose") == "" &&
 		!strings.EqualFold(r.Header.Get("Purpose"), "prefetch")
@@ -492,9 +544,16 @@ type totals struct{ Feeds, Unread, Failing int }
 // settings is the Settings page: the way to Feeds (from two columns up, as on a phone there's none), with the
 // totals, Read articles, Images with the cache's size, and Appearance.
 func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
-	p := page{Title: "Settings", Path: "/settings", HideRead: hideRead(r), SiteImages: siteImages(r), Cache: w.img.info()}
-	var err error
-	if p.Totals, err = w.st.feedTotals(); err != nil {
+	p := page{Title: "Settings", Path: "/settings", HideRead: hideRead(r), SiteImages: siteImages(r), Cache: w.img.info(),
+		List: listView(r), Settings: true, Here: r.URL.RequestURI(), Back: "/"}
+	if r.URL.Query().Has("back") { // the page Settings was opened from, which closing it goes back to
+		p.Back = back(r)
+	}
+	_, err := w.side(&p)
+	if err == nil {
+		p.Totals, err = w.st.feedTotals()
+	}
+	if err != nil {
 		w.fail(rw, err)
 		return
 	}
@@ -512,7 +571,7 @@ func (w *web) setTheme(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
 	}
-	http.Redirect(rw, r, "/settings", http.StatusSeeOther)
+	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
 }
 
 // setRead saves Read articles, so each device keeps its own choice; Hide, the default, forgets it.
@@ -526,7 +585,7 @@ func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
 	}
-	http.Redirect(rw, r, "/settings", http.StatusSeeOther)
+	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
 }
 
 // setImages saves Images, so each device keeps its own choice; Courant, the default, forgets it.
@@ -540,7 +599,37 @@ func (w *web) setImages(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
 	}
-	http.Redirect(rw, r, "/settings", http.StatusSeeOther)
+	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
+}
+
+// setView saves View, from Settings or from the header's toggle (from two cards across), which comes back to its page
+// (back): each device keeps its own; Cards, the default, forgets it.
+func (w *web) setView(rw http.ResponseWriter, r *http.Request) {
+	switch r.FormValue("view") {
+	case "list":
+		setChoice(rw, r, "view", "list")
+	case "cards":
+		setChoice(rw, r, "view", "")
+	default:
+		http.Error(rw, "Bad form.", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
+}
+
+// toSettings is where a setting's form comes back to: the page it was sent from (back), Settings with its own way back
+// or the page of the header's toggle, else Settings.
+func toSettings(r *http.Request) string {
+	if r.Form.Has("back") {
+		return back(r)
+	}
+	return "/settings"
+}
+
+// listView is the device's View choice: true for the articles as a list, false, the default, for cards.
+func listView(r *http.Request) bool {
+	c, err := r.Cookie("view")
+	return err == nil && c.Value == "list"
 }
 
 // siteImages is the device's Images choice: true to have the images from the sites, not from Courant's cache.

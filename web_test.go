@@ -3,6 +3,7 @@ package main
 import (
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"html"
 	"io"
@@ -362,9 +363,10 @@ func TestSaveFeedDuringCheck(t *testing.T) {
 	}
 }
 
-// TestAccessKeys checks the keyboard on every kind of page: each key once, on the link or button already there for
-// it; K and J on the chips either side of the current one, All first, Favourites before it, a feed's folder its own;
-// N and P on the pager.
+// TestAccessKeys checks the keyboard on every kind of page: each key on the link or button already there for it, the
+// sidebar's first and then the header's, both on the same addresses (one or the other shows); K and J on the folders
+// either side of the current one, All first, Favourites before it, a feed's folder its own, none on a search; N and P
+// on the pager.
 func TestAccessKeys(t *testing.T) {
 	st := newTestStore(t)
 	m := mustFeed(t, st, mustFolder(t, st, "Music"), "https://example.com/m")
@@ -408,18 +410,20 @@ func TestAccessKeys(t *testing.T) {
 	}
 	news := get("/news")
 	older, src := at(news, `href="([^"]+)" accesskey="n"`), at(news, `class="src" href="([^"]+)"`) // a feed's page
-	header := "a>/ s>/search r> ,>/settings f>/favourites "
+	// The sidebar's keys come first: its name, the folders (K and J as the chips have them), Settings.
+	side := func(jk string) string { return "a>/ f>/favourites " + jk + ",>/settings " }
+	header := "a>/ s>/search r> v> ,>/settings f>/favourites " // the heading's name, Search, Refresh, View, the gear
 	for path, want := range map[string]string{
-		"/":                         header + "k>/music n>/",
-		"/music":                    header + "j>/ k>/news",
-		"/news":                     header + "j>/music n>/news",
-		older:                       header + "j>/music p>/news",
-		src:                         header + "j>/music n>" + src,
-		"/favourites":               header + "k>/",
-		"/search?q=t":               "a>/ s>/ r> ,>/settings n>/search",
-		"/settings":                 "a>/",
-		"/feeds":                    ",>/settings a>/", // the back arrow, then the heading
-		fmt.Sprintf("/feeds/%d", m): "a>/",
+		"/":                         side("k>/music ") + header + "k>/music n>/",
+		"/music":                    side("j>/ k>/news ") + header + "j>/ k>/news",
+		"/news":                     side("j>/music ") + header + "j>/music n>/news",
+		older:                       side("j>/music ") + header + "j>/music p>/news",
+		src:                         side("j>/music ") + header + "j>/music n>" + src,
+		"/favourites":               side("k>/ ") + header + "k>/",
+		"/search?q=t":               side("") + "a>/ s>/ r> v> ,>/settings n>/search",
+		"/settings":                 "a>/ f>/favourites ,>/ a>/ ,>/", // the sidebar\'s Settings and a phone\'s gear close it
+		"/feeds":                    side("") + "a>/ ,>/settings",    // the app's icon, then the back arrow
+		fmt.Sprintf("/feeds/%d", m): side("") + "a>/",
 	} {
 		if got := keys(get(path)); got != want {
 			t.Errorf("%s: keys %q, want %q", path, got, want)
@@ -427,8 +431,125 @@ func TestAccessKeys(t *testing.T) {
 	}
 }
 
-// TestFailingGear checks the gear on the article pages: in the warning colour, its label naming the failing feeds, while
-// a feed is failing; plain while none is.
+// TestSidebar checks the sidebar on each kind of page: Favourites, All and the folders with their unread counts, the
+// page's own one chosen (a feed's folder too, as part of it), none on a search, and Settings chosen on Settings and
+// the feeds pages, with no folder; and the heading's count beside it.
+func TestSidebar(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	mustFeed(t, st, mustFolder(t, st, "Music"), "https://example.com/m")
+	st.addItems(fid, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: 1000}})
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	chosen := regexp.MustCompile(`<a class="on" aria-current="(page|true)" href="([^"]+)"`)
+	on := func(page string) string { // the sidebar's chosen rows, as current>address
+		var out []string
+		for _, m := range chosen.FindAllStringSubmatch(page, -1) {
+			out = append(out, m[1]+">"+m[2])
+		}
+		return strings.Join(out, " ")
+	}
+	news := get("/news")
+	feed := regexp.MustCompile(`class="src" href="([^"]+)"`).FindStringSubmatch(news)
+	if feed == nil {
+		t.Fatal("no feed link on /news")
+	}
+	for path, want := range map[string]string{
+		"/": "page>/", "/news": "page>/news", "/favourites": "page>/favourites", feed[1]: "true>/news",
+		"/search?q=t": "", "/settings": "", "/settings?back=%2Fnews": "", // lit there, but closing: not this page
+		"/feeds": "true>/settings?back=%2Ffeeds",
+	} {
+		if got := on(get(path)); got != want {
+			t.Errorf("%s: chosen %q, want %q", path, got, want)
+		}
+	}
+	// The heading's count: All's and a folder's feeds, on every screen; a feed's page keeps its own unread count. A
+	// folder left out of All doesn't count there.
+	for path, want := range map[string]string{
+		"/":      `<span class="title">All</span><span class="count">2 feeds</span></h1>`,
+		"/news":  `<span class="title">News</span><span class="count">1 feed</span></h1>`,
+		"/music": `<span class="title">Music</span><span class="count">1 feed</span></h1>`,
+		feed[1]:  `<span class="count">1 unread</span></h1>`,
+	} {
+		if !strings.Contains(get(path), want) {
+			t.Errorf("%s: no %s", path, want)
+		}
+	}
+	music, _ := st.folderID("Music")
+	st.setInAll(music.Int64, false)
+	if !strings.Contains(get("/"), `<span class="title">All</span><span class="count">1 feed</span>`) {
+		t.Error("All counts the feeds of a folder left out of it")
+	}
+	// On Settings the sidebar's Settings is lit and goes back where Settings was opened from; a feed's page links its
+	// folder in the heading.
+	if !strings.Contains(get("/settings?back=%2Fnews"), `<a class="on" href="/news" accesskey=","`) ||
+		!strings.Contains(get("/settings"), `<a class="on" href="/" accesskey=","`) {
+		t.Error("Settings' own link isn't lit, or doesn't go back where Settings was opened from")
+	}
+	if !strings.Contains(get(feed[1]), `<a class="parent wide" href="/news">News</a>`) {
+		t.Error("a feed's heading doesn't link its folder")
+	}
+	if !strings.Contains(news, `<span class="t">All</span><span class="n">1</span>`) ||
+		!strings.Contains(news, `<span class="t">News</span><span class="n">1</span>`) ||
+		strings.Contains(news, `<span class="t">Music</span><span class="n">`) {
+		t.Error("the sidebar's counts aren't All 1, News 1 and none for Music")
+	}
+}
+
+// TestView checks View, per device: List from the header's toggle comes back to its page as rows, with the toggle
+// offering Cards; Settings shows the choice and Cards forgets it; anything else is refused.
+func TestView(t *testing.T) {
+	st := newTestStore(t)
+	mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	do := func(method, path, form, cookie string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(form))
+		if form != "" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		if cookie != "" {
+			r.Header.Set("Cookie", cookie)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	rec := do(http.MethodPost, "/settings/view", "view=list&back=%2Fnews", "")
+	c := rec.Result().Cookies()
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/news" || len(c) != 1 ||
+		c[0].Name != "view" || c[0].Value != "list" {
+		t.Fatalf("List: %d to %q, cookies %v", rec.Code, rec.Header().Get("Location"), c)
+	}
+	page := do(http.MethodGet, "/news", "", "view=list").Body.String()
+	if !strings.Contains(page, `<main class="grid rows">`) ||
+		!strings.Contains(page, `name="view" value="cards" accesskey="v" title="Cards · ⌃⌥V"`) {
+		t.Error("with List, /news isn't rows, or its toggle doesn't offer Cards")
+	}
+	if page := do(http.MethodGet, "/news", "", "").Body.String(); !strings.Contains(page, `<main class="grid">`) ||
+		!strings.Contains(page, `name="view" value="list" accesskey="v" title="List · ⌃⌥V"`) {
+		t.Error("by default, /news isn't cards, or its toggle doesn't offer List")
+	}
+	if page := do(http.MethodGet, "/settings", "", "view=list").Body.String(); !strings.Contains(page,
+		`<button class="seg on" name="view" value="list" aria-pressed="true">List</button>`) {
+		t.Error("Settings doesn't show List chosen")
+	}
+	rec = do(http.MethodPost, "/settings/view", "view=cards", "view=list")
+	if c := rec.Result().Cookies(); rec.Header().Get("Location") != "/settings" || len(c) != 1 || c[0].MaxAge >= 0 {
+		t.Errorf("Cards from Settings: to %q, cookies %v; want back to Settings, the cookie gone",
+			rec.Header().Get("Location"), c)
+	}
+	if rec := do(http.MethodPost, "/settings/view", "view=tiles", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("view=tiles: %d, want 400", rec.Code)
+	}
+}
+
+// TestFailingGear checks the way to Settings on every page: the gear (a phone's) and the sidebar's Settings in the
+// warning colour, naming the failing feeds, while a feed is failing; plain, the sidebar's with the version, while none
+// is.
 func TestFailingGear(t *testing.T) {
 	st := newTestStore(t)
 	news := mustFolder(t, st, "News")
@@ -440,8 +561,11 @@ func TestFailingGear(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		return rec.Body.String()
 	}
-	if !strings.Contains(get("/"), `<a class="icon" href="/settings" accesskey="," title="Settings · ⌃⌥," aria-label="Settings">`) {
-		t.Error("the gear isn't plain while no feed fails")
+	gear := `<a class="icon phone" href="/settings?back=%2F" accesskey="," title="Settings · ⌃⌥," ` +
+		`aria-label="Settings">`
+	if page := get("/"); !strings.Contains(page, gear) || !strings.Contains(page, `<span class="art"><svg`) ||
+		!strings.Contains(page, `<span class="meta">Courant `+version+`</span>`) {
+		t.Error("the gear or the sidebar's Settings isn't plain while no feed fails")
 	}
 	for n, ids := range map[string][]int64{"1 feed": {fid}, "2 feeds": {fid, other}} {
 		if _, err := st.db.Exec(`UPDATE feeds SET errors = 0`); err != nil {
@@ -452,11 +576,18 @@ func TestFailingGear(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		want := `<a class="icon warn" href="/settings" accesskey="," title="Settings · ` + n + ` failing · ⌃⌥," aria-label="Settings, ` +
-			n + ` failing">`
+		want := `" accesskey="," title="Settings · ` + n + ` failing · ⌃⌥," aria-label="Settings, ` + n + ` failing">`
+		side := ` · ` + n + ` failing · ⌃⌥,"><span class="art">` // the red line under it is the sign
 		for _, path := range []string{"/", "/news", "/favourites", "/search?q=x"} {
-			if !strings.Contains(get(path), want) {
-				t.Errorf("%s: the gear doesn't show %s failing", path, n)
+			if page := get(path); !strings.Contains(page, `<a class="icon phone warn" href="/settings?back=`) ||
+				!strings.Contains(page, want) || !strings.Contains(page, side) ||
+				!strings.Contains(page, `<span class="meta err">`+n+` failing</span>`) {
+				t.Errorf("%s: the gear or the sidebar's Settings doesn't show %s failing", path, n)
+			}
+		}
+		for _, path := range []string{"/settings", "/feeds"} { // no gear there, but the sidebar's Settings says it too
+			if !strings.Contains(get(path), side) {
+				t.Errorf("%s: the sidebar's Settings doesn't show %s failing", path, n)
 			}
 		}
 	}
@@ -694,7 +825,8 @@ func TestKeptForHearts(t *testing.T) {
 	}
 	// The acceptance test: Back to the page, the article is there, read, and its heart works and keeps it there.
 	page := do(http.MethodGet, "/news", nil).Body.String()
-	if !strings.Contains(page, fmt.Sprintf(`id="c%d" class="card read"`, n0)) || !strings.Contains(page, `<span class="count">11</span>`) {
+	if !strings.Contains(page, fmt.Sprintf(`id="c%d" class="card read"`, n0)) ||
+		!strings.Contains(page, `<span class="t">News</span><span class="n">11</span>`) {
 		t.Error("back on /news: the opened article isn't there as read, or it counts as unread")
 	}
 	if rec := do(http.MethodPost, fmt.Sprintf("/favourites/%d", n0), url.Values{"on": {"1"}, "back": {"/news"}}); rec.Code != http.StatusSeeOther {
@@ -785,6 +917,8 @@ func TestKeptBackgroundRequests(t *testing.T) {
 		{http.MethodGet, "Sec-Purpose", "prefetch;prerender"},
 		{http.MethodGet, "Purpose", "prefetch"},
 		{http.MethodGet, "Sec-Fetch-Mode", "no-cors"},
+		{http.MethodGet, "Sec-Fetch-Site", "cross-site"}, // a link on another site
+		{http.MethodGet, "Sec-Fetch-Site", "same-site"},
 	} {
 		t.Run(tc.method+"/"+tc.header, func(t *testing.T) {
 			for _, path := range []string{"/search", "/favourites", "/read/1?back=/news"} {
@@ -813,6 +947,7 @@ func TestKeptBackgroundRequests(t *testing.T) {
 	}
 	r := httptest.NewRequest(http.MethodGet, "/search", nil) // and a navigation does let go
 	r.Header.Set("Sec-Fetch-Mode", "navigate")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
 	r.AddCookie(&http.Cookie{Name: "kept", Value: keptKey("/news") + "|1"})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
@@ -1089,6 +1224,23 @@ func TestReadHead(t *testing.T) {
 		kept := strings.Contains(rec.Header().Get("Set-Cookie"), "kept=")
 		if want := method == http.MethodGet; read() != want || kept != want {
 			t.Errorf("%s: read %v, kept %v; want %v", method, read(), kept, want)
+		}
+	}
+}
+
+// TestHSTS checks Strict-Transport-Security: a year on an HTTPS response, none over plain HTTP.
+func TestHSTS(t *testing.T) {
+	h := headers(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	for _, secure := range []bool{false, true} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		if secure {
+			r.TLS = &tls.ConnectionState{}
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		got, want := rec.Header().Get("Strict-Transport-Security"), map[bool]string{true: "max-age=31536000"}[secure]
+		if got != want {
+			t.Errorf("TLS %v: %q, want %q", secure, got, want)
 		}
 	}
 }

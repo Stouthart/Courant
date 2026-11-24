@@ -213,6 +213,23 @@ func TestOPMLRoundTrip(t *testing.T) {
 	if n, _ := readOPML(b, bytes.NewReader(first.Bytes())); n != 0 {
 		t.Errorf("importing the same file twice added %d feeds", n)
 	}
+	if _, err := a.db.Exec(`UPDATE feeds SET title = 'Same title' WHERE folder_id = ?`, tech); err != nil {
+		t.Fatal(err)
+	}
+	first.Reset()
+	if err := writeOPML(&first, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec(`UPDATE feeds SET errors = 1 WHERE url = 'https://example.com/t2'`); err != nil {
+		t.Fatal(err)
+	}
+	second.Reset()
+	if err := writeOPML(&second, a); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first.Bytes(), second.Bytes()) {
+		t.Error("a fetch failure changed the export despite no subscription changes")
+	}
 
 	c := newTestStore(t)
 	odd := `<opml><body><outline text="X" xmlUrl="javascript:alert(1)"><outline text="Kept" xmlUrl="https://example.com/k" htmlUrl="javascript:x"/></outline></body></opml>`
@@ -236,6 +253,10 @@ func TestBackups(t *testing.T) {
 	b.save()
 	if names, err := b.list(); err != nil || len(names) != 1 {
 		t.Fatalf("the same list saved twice: %v, %v; want one file", names, err)
+	} else if info, err := os.Stat(filepath.Join(b.dir, names[0])); err != nil {
+		t.Fatal(err)
+	} else if mode := info.Mode().Perm(); mode&0o077 != 0 {
+		t.Errorf("backup permissions %o grant access to other users", mode)
 	}
 	for i := range keepBackups + 5 {
 		mustFeed(t, st, sql.NullInt64{}, fmt.Sprintf("https://example.com/%d", i))
@@ -989,6 +1010,27 @@ func TestItemIdentityConflict(t *testing.T) {
 	cards, err := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10)
 	if err != nil || len(cards) != 2 || cards[0].Title != "Revised B" || cards[1].Title != "Article A" {
 		t.Fatalf("after the conflict: %+v, %v; want Revised B and Article A", cards, err)
+	}
+}
+
+// TestItemNewLink checks an item the feed offers again under its guid with another link, as when an article moves or a
+// feed gives its guid to another article: the stored one takes the link with the text, so its card opens what it says.
+func TestItemNewLink(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	for _, it := range []newItem{
+		{GUID: "a", Title: "Old", Link: "https://example.com/old", Published: 1},
+		{GUID: "a", Title: "New", Link: "https://example.com/new", Published: 1},
+	} {
+		if _, err := st.addItems(fid, []newItem{it}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	var title, link string
+	if err := st.db.QueryRow(`SELECT COUNT(*), MAX(title), MAX(link) FROM items`).Scan(&n, &title, &link); err != nil ||
+		n != 1 || title != "New" || link != "https://example.com/new" {
+		t.Errorf("%d items, %q at %q, %v; want one, New at its new link", n, title, link, err)
 	}
 }
 

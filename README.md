@@ -1,25 +1,26 @@
-<!-- 2.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
 A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and the article images come through Courant, which fetches each one from its site once ([Image cache](#image-cache)), or, if you choose, straight from the sites.
 
-<p align="center"><img src="docs/screenshot-astra-articles.png" width="360" alt="Courant on a RedMagic Astra in light mode: the Android folder, 188 unread, with the search, refresh and settings icons, the heart for the favourites before All and the folder chips, and article cards from Android Authority and SamMobile with their pictures"> <img src="docs/screenshot-astra-feeds.png" width="360" alt="The Feeds page on a RedMagic Astra in dark mode: Add a feed, and the Android folder open with its 7 feeds and 188 unread, each with how often it is checked, when next and its unread articles, and Rename, Hide from All and Mark as read below them"></p>
+<p align="center"><img src="docs/screenshot-mac-android.png" width="800" alt="Courant installed in the Dock on a Mac, in light mode: the sidebar with Favourites, All with 1,293 unread and the folders from Android to Tech with their counts, Android chosen with 207, and Settings, Courant 3.0, at its foot; the heading Android, 7 feeds, with the search, refresh and list view icons; and article cards from Android Authority, Android Headlines and XDA with their pictures, three across"></p>
 
-This is **version 2.0**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 3.0**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
-- **Cards** with image, title, source, age and the first lines of the summary: one column on a phone, up to four on a wide screen. A card without an image keeps its text level with its neighbours. An article you opened stays, with a grey title and its image in faded black and white; while read articles are hidden, on the list you opened it from, until you go to another list or Refresh. The counts are of the unread ones from the last 24 hours: an older one you haven't opened stays as it is, but no longer counts.
-- **Folders** as chips along the top, A to Z, each with its unread count, and an address of its own, such as `/tech`. The green **Courant** in the heading leads back to all of them.
-- **One feed** at a time: tap the source name on a card, or a feed's name on the Feeds page, for its articles alone, at an address such as `/music/synthtopia`.
+- **Cards** with image, title, source, age and the first lines of the summary: beside the sidebar two or three, each the same width; without it, on a phone, a tablet or a narrower window, one to three across, filling the width. A card without an image keeps its text level with its neighbours. An article you opened stays, with a grey title and its image in faded black and white; while read articles are hidden, on the list you opened it from, until you go to another list or Refresh. The counts are of the unread ones from the last 24 hours: an older one you haven't opened stays as it is, but no longer counts.
+- **List**: the articles as rows instead, each with a small picture, its title and its source, to skim more at once; per device, in Settings, or with the toggle beside the magnifier wherever two cards fit across.
+- **Folders** in a sidebar on a wide screen, under **Favourites** and **All**, with **Settings** at its foot; on a phone, a tablet or a narrower window as chips along the top. A to Z, each with its unread count, and an address of its own, such as `/tech`. The app's icon, with the green **Courant** at the top of the sidebar, or leading the header without it, leads back to all of them. The heading of All or a folder says how many feeds it has.
+- **One feed** at a time: tap the source name on a card, or a feed's name on the Feeds page, for its articles alone, at an address such as `/music/synthtopia`. Its heading says how many of them are unread, after its folder, the way back to it, where two cards fit across.
 - **Favourites**: point at a card and tap its heart to keep the article; the heart before **All** lists your favourites, kept past the 30 days until you take them out. On a touch screen a favourite shows its filled heart, as a sign; adding one is for a mouse, for now.
 - **Search**: the magnifier at the top finds articles by the words of their title and summary, all of them, as the beginnings of words (`synth` finds Synthtopia), accents aside, or as a phrase in quotes; up to 20 words count. It searches every folder, or one you choose, read articles too, newest first, with how many it found in the heading; tapped in a folder, it starts on that folder, and tapped again, it closes the search, back to the page it was opened on. Its address keeps the words, such as `/search?q=synth`.
 - **‹** and **›** (Newer and Older) page through the articles, with where you are, such as `61–120 of 1,784`.
-- **Refresh** checks the working feeds of the folder you're in at once (a feed's folder on its page, the folder a search is in; every folder on All and Favourites) and shows the result.
-- **Feeds** manages the subscriptions: add a feed by its address or just its site's, rename it, move it to another folder, change its address, check it now, remove it; rename folders (one goes by itself when its last feed leaves it), mark one as read (its older unread articles too, up to the newest article the page knew of, so later ones stay unread), or leave a busy one out of **All** to read it on its own (its chip still has every article); export and import OPML.
-- **Settings** shows your totals (feeds, unread articles of the last 24 hours including folders left out of All, and failing feeds when any are; the gear that leads there turns red, orange in dark mode, while a feed is failing), leads to **Feeds** on wider screens, and has **Read articles** (Hide, the default, so every page but Favourites and Search lists only the unread ones it counts, and the ones you opened from it, so going back you can still give one a heart, until you go to another list (folder, feed, All, Favourites or Search) or Refresh; or Show), **Images** (from Courant, with how many it keeps and their size, or from the sites; see [Image cache](#image-cache)) and **Appearance** (System, Light or Dark), each kept per device.
-- **Keyboard**: ⌃⌥ and a key on a Mac (Alt on Windows, Alt+Shift in Firefox): **J** and **K** the previous and next folder, **N** and **P** the older and newer page, **A** All, **F** Favourites, **S** Search (again: close it), **R** Refresh and **,** Settings. They're the browser's own access keys, so no JavaScript; the icons' tooltips show theirs.
+- **Refresh** checks the working feeds of the folder you're in at once (a feed's folder on its page, the folder a search is in; every folder on All and Favourites) and shows the result. While a check runs, the next press waits its turn, and the presses after it, for its folder or all of them, wait with it rather than queuing more.
+- **Feeds** manages the subscriptions: add a feed by its address or just its site's, rename it, move it to another folder, change its address, check it now, remove it; rename folders (one goes by itself when its last feed leaves it), mark one as read (its older unread articles too, up to the newest article the page knew of, so later ones stay unread), or leave a busy one out of **All** to read it on its own (its own page still has every article); export and import OPML.
+- **Settings** shows your totals (feeds, unread articles of the last 24 hours including folders left out of All, and failing feeds when any are; while a feed is failing, Settings at the sidebar's foot says how many in red, orange in dark mode, and a phone's gear turns red), leads to **Feeds** on wider screens, and has **Read articles** (Hide, the default, so every page but Favourites and Search lists only the unread ones it counts, and the ones you opened from it, so going back you can still give one a heart, until you go to another list (folder, feed, All, Favourites or Search) or Refresh; or Show), **Images** (from Courant, with how many it keeps and their size, or from the sites; see [Image cache](#image-cache)), **View** (Cards or List), **Appearance** (System, Light or Dark), each kept per device. It goes back to the page it was opened from, also after a choice: its back arrow beside the sidebar, Settings at the sidebar's foot, a phone's lit gear, or ⌃⌥, again.
+- **Keyboard**: ⌃⌥ and a key on a Mac (Alt on Windows, Alt+Shift in Firefox): **J** and **K** the previous and next folder, **N** and **P** the older and newer page, **A** All, **F** Favourites, **S** Search (again: close it), **R** Refresh, **V** Cards or List and **,** Settings (again: back where you were). They're the browser's own access keys, so no JavaScript; Settings lists them, and the icons' tooltips show theirs.
 - **Backups**: after every change to your feeds, a dated OPML copy next to the database.
 
 ## Requirements
@@ -41,13 +42,13 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -tags timetzdata -ldfla
 
 The second build is a static binary of about 15 MB for an arm64 Linux box such as the Flint 2. The web pages, styles and icons are built into the binary, and so is the time zone database (`-tags timetzdata`), because OpenWrt has none.
 
-`swift Icon/render.swift` draws the icons in `web/static` from `Icon/icon.svg` and `Icon/favicon.svg`.
+`swift Icon/render.swift` draws the icons in `web/static`: the app's icon at 192, 512 and 1024 px, and Apple's touch icon, from `Icon/tile.svg`, whose symbol fills the tile as the Dock and a home screen show it whole; Android's maskable icon from `Icon/icon.svg`, which it crops; and the tab's from `Icon/favicon.svg`.
 
 ## Running
 
 ```bash
 ./courant -db courant.db -import feeds.opml       # once: your subscriptions, such as another reader's export
-./courant -db courant.db -cert flint-2.crt -key flint-2.key
+./courant -db courant.db -cert home.crt -key home.key
 ```
 
 | Option     | Default                         | What                                                                             |
@@ -55,48 +56,35 @@ The second build is a static binary of about 15 MB for an arm64 Linux box such a
 | `-addr`    | `:8843`                         | Address and port to listen on                                                    |
 | `-db`      | `courant.db`                    | The SQLite database; created if it isn't there                                   |
 | `-cert`    |                                 | TLS certificate (PEM); without it, plain HTTP                                    |
-| `-key`     |                                 | TLS private key (PEM)                                                            |
+| `-key`     |                                 | TLS private key (PEM), with `-cert`                                              |
 | `-import`  |                                 | Add the feeds in an OPML file, then exit; feeds already there are left as they are |
 | `-delay`   | `30s`                           | Wait before the first check, so the clock can sync after a boot                   |
 | `-backups` | `backups` next to the database  | Folder for the OPML backups                                                      |
 | `-images`  | `5GB`                           | Most the [image cache](#image-cache) may take, such as `500MB` or `20GB`; `0` for none, so the images come from the sites |
 
-It stops cleanly on Ctrl+C or `SIGTERM`; a feed check that's under way is dropped, and that feed is checked again after the next start.
+It stops cleanly on Ctrl+C or `SIGTERM`, finishing requests for up to 5 seconds before the database closes; a feed check that's under way is dropped, and that feed is checked again after the next start.
 
 Times show as how long ago (`5m`, `3h`, `2d`); only something older than a week shows a date, and the backups and the export carry one in their names. Those dates use the machine's time zone, or `TZ` when it's set, such as `TZ=Europe/Amsterdam`. On OpenWrt, set `TZ` in the startup script, from the router's own time zone: `uci get system.@system[0].zonename`, with any spaces as `_`.
 
 ## Certificate
 
-Installing a web app needs HTTPS, and a home network has no public certificate. Courant uses a small certificate authority of your own:
+Installing a web app needs HTTPS, and with HTTPS the browser needs a certificate it trusts. The simplest is a public one for a name of your own domain that resolves at home only, such as `courant.home.example.com`: Let's Encrypt issues it with a DNS challenge, so the name needs no public address, and every device trusts it without installing anything. One certificate for `*.home.example.com` covers every app at home; give each app its own name rather than one name with several ports, since browsers keep cookies per name, not per port.
 
-- **Name-constrained** to `.lan` names and your network's addresses, so a device that trusts it trusts nothing else signed by it.
-- **Server certificates valid 825 days**: Apple's maximum. Safari, iPhone and iPad refuse a longer one, even from your own authority.
+Courant reads the certificate when it starts, so restart it after a renewal. Keep the key **outside the repository**: `.gitignore` refuses `*.key` and `*.pem` as a second line of defence.
 
-Create the authority once, and a server certificate per host:
-
-```bash
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ca.key
-openssl req -x509 -new -key ca.key -days 3660 -sha256 -out ca.crt -subj "/CN=Courant local CA" \
-  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
-  -addext "nameConstraints=critical,permitted;DNS:lan,permitted;IP:192.168.8.0/255.255.255.0"
-
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out flint-2.key
-openssl req -new -key flint-2.key -subj "/CN=flint-2.lan" -out flint-2.csr
-printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:flint-2.lan,IP:192.168.8.2\n' >leaf.cnf
-openssl x509 -req -in flint-2.csr -CA ca.crt -CAkey ca.key -days 825 -sha256 -extfile leaf.cnf -out flint-2.crt
-```
-
-Replace the network and the host's name and address with yours. Keep `ca.key` and the server keys **outside the repository**: `.gitignore` refuses `*.key` and `*.pem` as a second line of defence. Renewing is the last three lines again, before the 825 days run out; the devices keep trusting the same authority.
+Over HTTPS, Courant tells the browser to keep to HTTPS for its name for a year (HSTS): an `http://` address you type goes to `https://` by itself.
 
 ## Installing it on your devices
 
-First let the device trust `ca.crt`, then open Courant's address and install it:
+Open Courant's address and install it:
 
-| Device              | Trust the certificate                                                                                          | Install the app                     |
-| ------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Android             | Settings › Security › Encryption & credentials › Install a certificate › **CA certificate**                    | Edge: ⋯ › Add to phone › **Install** |
-| iPhone, iPad        | Open `ca.crt` in Safari › Settings › General › VPN & Device Management › Install; then About › Certificate Trust Settings › turn it on | Share › **Add to Home Screen**      |
-| Mac                 | `security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db ca.crt`                | Safari: File › **Add to Dock**       |
+| Device       | Install the app                      |
+| ------------ | ------------------------------------ |
+| Android      | Edge: ⋯ › Add to phone › **Install** |
+| iPhone, iPad | Share › **Add to Home Screen**       |
+| Mac          | Safari: File › **Add to Dock**       |
+
+Each device keeps its own choices: Read articles, Images, View and Appearance. The feeds, folders and favourites are Courant's, for every device.
 
 On Android 17, a browser needs permission to reach the home network: allow **Nearby devices** (or **Local network**) in Settings › Apps › the browser › Permissions. Without it the browser can't open Courant at all.
 
@@ -107,7 +95,7 @@ On Android 17, a browser needs permission to reach the home network: allow **Nea
 - It asks only for what changed (`If-None-Match`, `If-Modified-Since`), skips a body that's the same as last time, and waits as long as `Retry-After`, `Cache-Control: max-age` or an RSS `<ttl>` asks, up to 6 hours (a day while a feed fails).
 - A failing feed is retried later each time, up to once a day, and shows its error on the **Feeds** page, where its folder counts the failing feeds in red and opens by itself. **Refresh** leaves failing feeds alone, so it doesn't wait for their timeouts.
 - A feed that moved for good (`301`, `308`) gets its new address saved.
-- One link is one article per feed: a feed that lists an article twice, or under a new ID (as BBC does), keeps one card, which takes the feed's latest title and summary, and the better image.
+- One link is one article per feed: a feed that lists an article twice, or under a new ID (as BBC does), keeps one card, which takes the feed's latest title and summary, and the better image. An article the feed moves to a new link, under the same ID, keeps its card and takes the link.
 - An article counts as unread for 24 hours after it was published; an older one stays unread, but no longer counts. Articles older than 30 days are deleted, unless they're favourites.
 - Images: the article's own picture before the feed's thumbnail, which is used only when nothing else is offered; of the sizes on offer (`srcset`, Media RSS widths), the one closest to 768 px from above; a Blogger image at 800 px. A new article whose feed offers no image gets the share image of its page (`og:image`, else `twitter:image`): that page is read once, when the article arrives.
 - It never fetches from your own network: an address that leads to the router, your devices or `localhost` is refused, also after a redirect.
@@ -138,7 +126,7 @@ At every start and after every change to your feeds or folders, Courant writes t
 
 ## Credits
 
-The icons are Google's Material Icons `arrow_back`, `chevron_left`, `chevron_right`, `edit`, `expand_more`, `favorite`, `favorite_border`, `refresh`, `rss_feed`, `search` and `settings`, under the Apache License 2.0. Feeds are parsed by [gofeed] (MIT License); the database is [SQLite] through the pure-Go [SQLite driver] (BSD 3-Clause License).
+The icons are Google's Material Icons `arrow_back`, `chevron_left`, `chevron_right`, `edit`, `expand_more`, `favorite`, `favorite_border`, `folder`, `grid_view`, `refresh`, `rss_feed`, `search`, `settings` and `view_list`, under the Apache License 2.0. Feeds are parsed by [gofeed] (MIT License); the database is [SQLite] through the pure-Go [SQLite driver] (BSD 3-Clause License).
 
 ## License
 

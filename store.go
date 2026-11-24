@@ -637,10 +637,11 @@ func (s *store) addItems(feedID int64, items []newItem) (int, error) {
 	}
 	defer insert.Close()
 	// One item gets the update, by its link if one has it, as one link is one article; a guid that names another
-	// item (a feed that reused it) changes nothing there.
-	update, err := tx.Prepare(`UPDATE items SET title = ?3, summary = ?4, image = iif(?5 = '', image, ?5)
+	// item (a feed that reused it) changes nothing there. Found by its guid alone, an item takes the feed's link as
+	// well, so its card opens what its text says: an article that moved, or a guid given to another one.
+	update, err := tx.Prepare(`UPDATE items SET title = ?3, summary = ?4, image = iif(?5 = '', image, ?5), link = ?6
 		WHERE id = (SELECT id FROM items WHERE feed_id = ?1 AND (guid = ?2 OR link = ?6) ORDER BY link = ?6 DESC LIMIT 1)
-		AND (title <> ?3 OR summary <> ?4 OR ?5 <> '' AND image <> ?5)`)
+		AND (title <> ?3 OR summary <> ?4 OR ?5 <> '' AND image <> ?5 OR link <> ?6)`)
 	if err != nil {
 		return 0, err
 	}

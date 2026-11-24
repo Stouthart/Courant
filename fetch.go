@@ -46,6 +46,14 @@ type fetcher struct {
 	feeds     sync.Map   // feed id → *sync.Mutex: one check of a feed at a time, so a single check can run beside a pass
 	lastPrune time.Time
 	done      chan struct{}
+	waiting   sync.Mutex
+	pending   map[int64]*refreshRun // a Refresh's pass still waiting for its turn, by folder (0: all): one to join
+}
+
+// refreshRun is a Refresh's pass: done closes when it has run, err is marking its feeds due, set before.
+type refreshRun struct {
+	done chan struct{}
+	err  error
 }
 
 func newFetcher(ctx context.Context, st *store) *fetcher {
@@ -164,20 +172,41 @@ func (f *fetcher) stop() {
 }
 
 // refresh makes a folder's feeds due, or every folder's for 0, and waits up to wait for the pass that checks them.
+// Presses while a pass runs share one that waits for its turn, its folder's or every folder's, rather than queue a
+// pass each; that one leaves the waiting as it starts, so a press after it gets its own. It makes the feeds due only
+// then, with the pass before it done: a check in flight as you pressed writes its feed's next check as it ends, which
+// would otherwise undo the press for that feed.
 func (f *fetcher) refresh(folder int64, wait time.Duration) error {
-	if err := f.st.refreshFolder(folder); err != nil {
-		return err
+	f.waiting.Lock()
+	run, ok := f.pending[folder]
+	if !ok {
+		run, ok = f.pending[0]
 	}
-	done := make(chan struct{})
-	go func() {
-		f.pass(true, folder)
-		close(done)
-	}()
+	if !ok {
+		run = &refreshRun{done: make(chan struct{})}
+		if f.pending == nil {
+			f.pending = map[int64]*refreshRun{}
+		}
+		f.pending[folder] = run
+		go func() {
+			f.mu.Lock()
+			f.waiting.Lock()
+			delete(f.pending, folder)
+			f.waiting.Unlock()
+			if run.err = f.st.refreshFolder(folder); run.err == nil {
+				f.passLocked(true, folder)
+			}
+			f.mu.Unlock()
+			close(run.done)
+		}()
+	}
+	f.waiting.Unlock()
 	select {
-	case <-done:
+	case <-run.done:
+		return run.err
 	case <-time.After(wait):
+		return nil
 	}
-	return nil
 }
 
 // pass checks the due feeds of folder, or every folder for 0, with one queue per host so a site serving several
@@ -185,6 +214,11 @@ func (f *fetcher) refresh(folder int64, wait time.Duration) error {
 func (f *fetcher) pass(manual bool, folder int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.passLocked(manual, folder)
+}
+
+// passLocked is pass, its lock held.
+func (f *fetcher) passLocked(manual bool, folder int64) {
 	if f.ctx.Err() != nil {
 		return
 	}

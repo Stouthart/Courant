@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -71,6 +72,82 @@ func TestRefreshChecksOnlySelectedFolder(t *testing.T) {
 	}
 	if selected.Load() != 2 || other.Load() != 1 {
 		t.Fatalf("all-folder refresh fetched selected=%d other=%d, want 2 and 1", selected.Load(), other.Load())
+	}
+}
+
+// TestRefreshJoins checks that presses of Refresh while a pass runs share one pass that waits for its turn, and that
+// it checks their feeds once it runs.
+func TestRefreshJoins(t *testing.T) {
+	st := newTestStore(t)
+	var fetched atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetched.Add(1)
+		io.WriteString(w, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	music := mustFolder(t, st, "Music")
+	mustFeed(t, st, music, server.URL+"/music")
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	f.mu.Lock() // a pass running
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if err := f.refresh(music.Int64, time.Minute); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	time.Sleep(100 * time.Millisecond) // the three have pressed, and wait
+	f.waiting.Lock()
+	n := len(f.pending)
+	f.waiting.Unlock()
+	if n != 1 {
+		t.Fatalf("%d passes waiting, want one", n)
+	}
+	f.mu.Unlock()
+	wg.Wait()
+	if n := fetched.Load(); n != 1 {
+		t.Errorf("the feed was fetched %d times, want once", n)
+	}
+	if len(f.pending) != 0 {
+		t.Errorf("%d passes still waiting", len(f.pending))
+	}
+}
+
+// TestRefreshDuringCheck presses Refresh while the feed's own check is in flight: the press gets a check after it,
+// as the one in flight writes the feed's next check when it ends.
+func TestRefreshDuringCheck(t *testing.T) {
+	st := newTestStore(t)
+	var fetched atomic.Int32
+	inFlight, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fetched.Add(1) == 1 {
+			close(inFlight)
+			<-release
+		}
+		io.WriteString(w, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	music := mustFolder(t, st, "Music")
+	mustFeed(t, st, music, server.URL+"/music")
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	passed := make(chan struct{})
+	go func() { f.pass(false, 0); close(passed) }()
+	<-inFlight
+	done := make(chan error)
+	go func() { done <- f.refresh(music.Int64, time.Minute) }()
+	time.Sleep(100 * time.Millisecond) // pressed, and waiting for the check in flight
+	close(release)
+	<-passed
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := fetched.Load(); n != 2 {
+		t.Errorf("the feed was fetched %d times, want twice", n)
 	}
 }
 

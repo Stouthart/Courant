@@ -10,20 +10,57 @@
 {{else}}<meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121314" media="(prefers-color-scheme: dark)">
-{{end}}<link rel="manifest" href="/static/manifest.json">
+{{end}}<link rel="manifest" href="/static/manifest.json?v={{.V}}">
 <link rel="icon" href="/static/favicon.png?v={{.V}}" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{.V}}">
 <link rel="stylesheet" href="/static/style.css?v={{.V}}">
 <title>Courant › {{with .Parent}}{{.}} › {{end}}{{.Title}}</title>
 </head>
 <body>
+<div class="edge"></div>
+<div class="app">
+{{template "side" .}}
+<div class="pane">
 {{end}}
 
-{{/* The breadcrumb before a page's own name in its heading, as in its tab title: Courant in green on every screen,
-   the page above it (a feed's folder, Feeds above a feed) only from two columns up, as a phone has the chip.
-   Keyboard: each key sits on the link or button already there for it (accesskey: ⌃⌥ and the key on a Mac, Alt on
-   Windows), Courant's A for All on every page; the tooltips that are there name theirs. */}}
-{{define "trail"}}<a class="brand" href="/" accesskey="a">Courant</a><span class="sep">&nbsp;›</span>{{with .Parent}}<span class="parent wide">{{.}}</span><span class="sep wide">&nbsp;›</span>{{end}}{{end}}
+{{define "bottom"}}</div>
+</div>
+</body>
+</html>
+{{end}}
+
+{{/* The sidebar, on a wide screen, one column of the page: the app's icon and name, as tall as the header, the way to
+   All; the folders, as a phone has them as chips: Favourites, All and each folder with its unread count, the open one
+   chosen; and Settings at the foot, with the version, or in the warning colour the feeds failing. It stays while the
+   articles scroll, and scrolls on its own when it's longer than the window. Its keys are the chips' and the gear's,
+   on the same addresses. */}}
+{{define "side"}}<aside class="side">
+<div class="side-head"><a class="brand" href="/" accesskey="a" title="All · ⌃⌥A">{{template "mark" "side"}}Courant</a></div>
+<div class="side-body">
+<h2>Folders</h2>
+<nav class="list" aria-label="Folders">
+<a{{if .Favourites}} class="on" aria-current="page"{{end}} href="/favourites" accesskey="f" title="Favourites · ⌃⌥F"><span class="art">{{if .Favourites}}{{template "i-heart-on"}}{{else}}{{template "i-heart"}}{{end}}</span><span class="t">Favourites</span></a>
+{{$all := and (eq .Folder 0) (not .Favourites) (not .Search) (not .Settings)}}<a{{if $all}} class="on" aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/"{{if eq .NextChip "/"}} accesskey="k"{{else if eq .PrevChip "/"}} accesskey="j"{{end}}><span class="art">{{template "i-feed"}}</span><span class="t">All</span>{{with .Total}}<span class="n">{{num .}}</span>{{end}}</a>
+{{range .Folders}}{{$on := and (eq .ID $.Folder) (not $.Search)}}<a{{if $on}} class="on" aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}"{{if eq (printf "/%s" .Slug) $.NextChip}} accesskey="k"{{else if eq (printf "/%s" .Slug) $.PrevChip}} accesskey="j"{{end}}><span class="art">{{template "i-folder"}}</span><span class="t">{{.Name}}</span>{{with .Unread}}<span class="n">{{num .}}</span>{{end}}</a>
+{{end}}</nav>
+</div>
+<div class="side-foot"><a{{if .Settings}} class="on"{{if ne .Path "/settings"}} aria-current="true"{{end}}{{end}} href="{{.SettingsLink}}" accesskey="," title="{{if eq .Path "/settings"}}Close Settings{{else}}Settings{{end}}{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥,"><span class="art">{{template "i-settings"}}</span><span class="txt"><span class="t">Settings</span>{{with .Failing}}<span class="meta err">{{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing</span>{{else}}<span class="meta">Courant {{version}}</span>{{end}}</span></a></div>
+</aside>{{end}}
+
+{{/* The app's icon, its middle as a launcher shows it: before the name in the sidebar, and leading the header without
+   the sidebar. Its gradient's id apart per use (side, bar), as one in a hidden part (the sidebar on a phone) wouldn't
+   paint. */}}
+{{define "mark"}}<svg class="mark" viewBox="18 18 72 72" aria-hidden="true"><defs><linearGradient id="mark-{{.}}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="108" y2="108"><stop offset="0" stop-color="#3A3B3D"/><stop offset=".55" stop-color="#232426"/><stop offset="1" stop-color="#111213"/></linearGradient></defs><rect width="108" height="108" fill="url(#mark-{{.}})"/><g transform="translate(24 24) scale(2.5)"><path fill="#FFF" d="M4 4.44v2.83c7.03 0 12.73 5.7 12.73 12.73h2.83c0-8.59-6.97-15.56-15.56-15.56zM4 10.1v2.83c3.9 0 7.07 3.17 7.07 7.07h2.83c0-5.47-4.43-9.9-9.9-9.9z"/><circle fill="#73C991" cx="6.18" cy="17.82" r="2.18"/></g></svg>{{end}}
+
+{{/* The breadcrumb before a page's own name in its heading, as in its tab title, from two columns up: the page above it
+   (a feed's folder, Feeds above a feed), or where there's none and no sidebar, which has the name, Courant in green.
+   So two parts at most; a phone has the page's own name alone, after the app's icon (home). Keyboard: each key sits on
+   the link or button already there for it (accesskey: ⌃⌥ and the key on a Mac, Alt on Windows), A for All on the
+   app's icon; the tooltips that are there name theirs. */}}
+{{define "trail"}}{{if not .Parent}}<a class="brand phone wide" href="/">Courant</a><span class="sep phone wide">&nbsp;›</span>{{end}}{{with .Parent}}<a class="parent wide" href="{{$.Up}}">{{.}}</a><span class="sep wide">&nbsp;›</span>{{end}}{{end}}
+
+{{/* The app's icon leading the header without the sidebar, which has it: the way to All, as the name is there. */}}
+{{define "home"}}<a class="home phone" href="/" accesskey="a" title="All · ⌃⌥A" aria-label="All">{{template "mark" "bar"}}</a>{{end}}
 
 {{define "notes"}}{{with .Note}}<p class="note" role="status">{{.}}</p>
 {{end}}{{with .Err}}<p class="note err" role="alert">{{.}}</p>

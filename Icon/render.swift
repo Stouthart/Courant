@@ -1,10 +1,11 @@
-// Draws the web app's icons from Icon/icon.svg and Icon/favicon.svg into web/static: swift Icon/render.swift
+// Draws the web app's icons from Icon/icon.svg, Icon/tile.svg and Icon/favicon.svg into web/static:
+// swift Icon/render.swift
 //
-// As UPnP Cast's Icon/render.swift does for the Mac, at each size from the vector rather than scaled down from the
-// largest. icon-maskable is the whole 108-unit canvas, which Android crops as it crops an adaptive icon; icon-192 and
-// icon-512 are its visible middle 72, for browsers that show an icon uncropped; apple-touch-icon is the middle 72 at
-// iOS's 180 px, which Safari takes for Add to Home Screen and rounds itself. favicon is the tab icon: the symbol
-// alone on a transparent ground.
+// Each size is drawn from the vector rather than scaled down from the largest. icon-maskable is icon.svg's whole
+// 108-unit canvas, which Android crops as it crops an adaptive icon. icon-192, icon-512 and icon-1024 are tile.svg,
+// the same ground with the symbol larger, for what shows an icon whole: a browser, and a Mac's Dock, for which Safari
+// takes the largest; apple-touch-icon is tile.svg at iOS's 180 px, which Safari takes for Add to Home Screen and rounds
+// itself. favicon is the tab icon: the symbol alone on a transparent ground.
 import AppKit
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -34,10 +35,11 @@ func render(_ art: NSImage, canvas: CGFloat, _ px: Int, _ name: String, units: C
     guard CGImageDestinationFinalize(dest) else { fatalError("Couldn't write \(name)") }
 }
 
-let icon = load("icon.svg"), favicon = load("favicon.svg")
-render(icon, canvas: 108, 192, "icon-192.png", units: 72)
-render(icon, canvas: 108, 512, "icon-512.png", units: 72)
+let icon = load("icon.svg"), tile = load("tile.svg"), favicon = load("favicon.svg")
+render(tile, canvas: 72, 192, "icon-192.png", units: 72)
+render(tile, canvas: 72, 512, "icon-512.png", units: 72)
+render(tile, canvas: 72, 1024, "icon-1024.png", units: 72)
 render(icon, canvas: 108, 512, "icon-maskable-512.png", units: 108)
-render(icon, canvas: 108, 180, "apple-touch-icon.png", units: 72)
+render(tile, canvas: 72, 180, "apple-touch-icon.png", units: 72)
 render(favicon, canvas: 24, 64, "favicon.png", units: 24, opaque: false)
-print("Wrote 5 icons to \(out.path)")
+print("Wrote 6 icons to \(out.path)")

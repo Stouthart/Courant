@@ -1,8 +1,8 @@
 {{define "feed"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<div class="lead"><a class="icon" href="{{.Back}}" title="Feeds" aria-label="Back to feeds">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">{{.Edit.Title}}</span></h1></div>
+<div class="lead">{{template "home"}}<a class="icon desk" href="{{.Back}}" title="Feeds" aria-label="Back to feeds">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">{{.Edit.Title}}</span></h1></div>
 </div></header>
-<main class="list">
+<main class="cards">
 {{template "notes" .}}
 <section class="section">
 <h2>Feed</h2>
@@ -28,6 +28,4 @@
 </form>
 </section>
 </main>
-</body>
-</html>
-{{end}}
+{{template "bottom" .}}{{end}}

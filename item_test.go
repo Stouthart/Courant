@@ -42,6 +42,8 @@ func TestResolve(t *testing.T) {
 		"/img/a.jpg":          "https://example.com/img/a.jpg",
 		"b.jpg":               "https://example.com/news/b.jpg",
 		"http://other.nl/x":   "http://other.nl/x",
+		"https:article":       "",
+		"https://:443/path":   "",
 		"javascript:alert(1)": "",
 		"mailto:a@b.c":        "",
 		"   ":                 "",

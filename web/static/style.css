@@ -19,13 +19,13 @@
   --green: light-dark(#2E7D32, #73C991); /* LDAC Lock's success green; on the name, a wink at the green reader */
   --warning: light-dark(#AD0707, #F48771);
   --gap: 16px;
-  --wide: 1600px;  /* the article pages and the header */
-  --narrow: 900px; /* the feeds and settings pages */
+  --tile: 316px; /* a card, and the sidebar's content: everything wide is built from it */
   --l: max(16px, env(safe-area-inset-left));
   --r: max(16px, env(safe-area-inset-right));
+  --top: max(10px, env(safe-area-inset-top)); /* above the header's row of 40px icons, 10px below it */
   /* The header's height without the chips: its top padding (more under a notch), the 40px icon row, 10px and its
-     1px border. What a page jumps to (#…) lands --gap below the header, where its first card sits. */
-  --bar: calc(max(10px, env(safe-area-inset-top)) + 51px);
+     1px border. What a page jumps to (#…) lands below it, where its first card sits (--lead). */
+  --head: calc(var(--top) + 51px);
 }
 
 :root[data-theme="light"] { color-scheme: light; }
@@ -34,11 +34,15 @@
 
 * { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+/* The ground on html as well: body, a container, keeps its own to its box, and past it the page would show the
+   browser's. */
+html { background: var(--bg); -webkit-text-size-adjust: 100%; }
 
+/* The page's width is what the layout below divides: the container's, so a scroll bar isn't counted. */
 body {
   margin: 0;
   padding-bottom: max(var(--gap), env(safe-area-inset-bottom)); /* as the sides, and clear of a home bar */
+  container-type: inline-size;
   background: var(--bg);
   color: var(--text);
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -52,28 +56,150 @@ form { margin: 0; }
 
 :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
-/* The header stays on screen: title, icons, and the folder chips below them. */
-.bar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--bg);
-  border-bottom: 1px solid var(--divider);
-  padding: max(10px, env(safe-area-inset-top)) var(--r) 10px var(--l);
+/* The page on a wide screen, built from one card (--tile) and one gap: the sidebar's content is a card wide, with a
+   gap either side and its hairline; the pane's content (--cw) is as many whole cards as fit with a gap either side,
+   three at most (980px), centred, and the header's content lines up with it. */
+.app {
+  --side: calc(var(--l) + var(--tile) + var(--gap) + 1px); /* the sidebar's width */
+  --n: 1;
+  --cw: calc(var(--n) * var(--tile) + (var(--n) - 1) * var(--gap));
+  --pl: var(--gap);
+  --lead: calc(var(--gap) + 6px); /* where Folders is drawn: a gap, and its letters' place in their 20px line */
+  --chips: 0px; /* the chips' or the search bar's row under the header, where there is one: a jump clears it too */
+  display: grid;
+  grid-template-columns: var(--side) minmax(0, 1fr);
+}
+
+/* Where the next card fits: the sidebar (349px), a gap, n cards with their gaps, a gap. */
+@container (min-width: 1029px) { .app { --n: 2; } }
+@container (min-width: 1361px) { .app { --n: 3; } }
+
+/* The search bar is a row under the header on every screen. */
+.app:has(.find) { --chips: 50px; }
+
+.pane { grid-column: -2; min-width: 0; } /* the last column, beside the sidebar */
+
+/* The sidebar: the name at the top, the folders, and Settings at the foot; it stays while the pane scrolls, and
+   scrolls on its own when it's longer than the window. Fixed to the window's height, over the grid's first column,
+   which keeps its place. */
+.side {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--side);
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border-right: 1px solid var(--divider);
+}
+
+.side-head, .bar { padding: var(--top) var(--r) 10px var(--pl); border-bottom: 1px solid var(--divider); }
+
+.side-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: var(--head); /* the header's: 40px icons, 10px under them, the hairline */
+  padding-left: var(--l);
+  padding-right: var(--gap);
+}
+
+/* The sidebar's name has the app's icon before it: its middle, as a launcher shows it, 28px, with a picture's
+   corners and 12px to its text. */
+.side-head .brand { display: inline-flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 500; }
+
+.mark { flex: none; width: 28px; height: 28px; border-radius: 7px; }
+
+.side-body { flex: 1; overflow-y: auto; padding: 0 var(--gap) 0 var(--l); }
+
+/* The folders' name, as high as the first row of cards, --gap below the header's line. */
+.side h2 { margin: var(--gap) 0 8px; line-height: 20px; color: var(--text2); font-size: 13px; font-weight: 500; }
+
+/* The folders in one card, under hairlines, a row each: its glyph on a 28px square, its name, its unread count at
+   the end. The open one has its name in the accent and its square on the accent's wash, as a chosen chip. */
+.list {
+  display: grid;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+}
+
+.list a {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 8px 8px;
+}
+
+.list a + a { border-top: 1px solid var(--divider); }
+
+/* Inside a card that clips them (the sidebar's folders, a folder on the Feeds page), focus rings go inside. */
+.list a:focus-visible, .group > summary:focus-visible { outline-offset: -2px; }
+
+.art {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text2);
+}
+
+.art .i { width: 18px; height: 18px; }
+
+.list .t, .side-foot .t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.list .n { color: var(--text2); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+.side .on .t { color: var(--accent-text); }
+
+.side .on .art { background: var(--chosen); color: var(--accent-text); }
+
+/* Settings at the sidebar's foot: a gap above and below its 48px picture; under its name the version, or the feeds
+   failing in the warning colour, which says it enough: its gear stays grey. */
+.side-foot { flex: none; padding: var(--gap) var(--gap) max(var(--gap), env(safe-area-inset-bottom)) var(--l); }
+
+.side-foot a { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 12px; }
+
+.side-foot .art { width: 48px; height: 48px; border-radius: 8px; }
+
+.side-foot .art .i { width: 26px; height: 26px; }
+
+.side-foot .txt { display: grid; min-width: 0; }
+
+/* The header stays on screen: the trail, the icons, and without the sidebar the folder chips below them. */
+.bar { position: sticky; top: 0; z-index: 1; background: var(--bg); }
+
+/* Safari's title bar (macOS 26 on, in the Dock too) shows the page scrolling under it, blurred, unless a fixed element
+   at its edge is 90% of the window wide or more and over 10px high: then it's that element's background colour,
+   solid. This one is invisible (its colour clipped to the text it hasn't got), lets clicks through, and is above all
+   else: the sidebar's colour, which then runs on up into it. */
+.edge {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 11px;
+  z-index: 9;
+  background-color: var(--card);
+  background-clip: text;
+  pointer-events: none;
 }
 
 /* Frosted glass where the browser can blur what's behind it: the articles scroll on underneath, blurred, and the
    header stays readable. Elsewhere, and for reduced transparency (at the end), it stays solid. */
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .bar {
-    background: var(--glass);
-    -webkit-backdrop-filter: blur(20px) saturate(1.8);
-    backdrop-filter: blur(20px) saturate(1.8);
-  }
+@supports (backdrop-filter: blur(1px)) {
+  .bar { background: var(--glass); backdrop-filter: blur(20px) saturate(1.8); }
 }
 
 .bar .in {
-  max-width: var(--wide);
+  max-width: var(--cw);
   margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
@@ -82,7 +208,21 @@ form { margin: 0; }
   gap: 8px 16px;
 }
 
+.lead, .actions { min-height: 40px; } /* the icons' row, also on a page without any, so its line meets the sidebar's */
+
 .lead { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+
+/* The app's icon, leading the header without the sidebar as the way to All: 28px, centred in a 40px square to tap,
+   as the icons', 8px from the trail by what it draws. */
+.home {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -4px;
+  border-radius: 12px;
+}
 
 /* The heading takes the room the icons leave, rather than pushing them onto a second line. What doesn't fit gives
    way and ends in …: first Courant, which starts at C… and grows into the room the rest leaves, up to its whole
@@ -111,13 +251,15 @@ h1 .brand, h1 .parent {
 
 h1 .parent { margin-left: .25em; }
 
+h1 > :first-child { margin-left: 0; } /* a feed's folder, where it leads the trail */
+
 h1 .sep { flex: none; }
 
 h1 .title { min-width: 0; margin-left: .25em; overflow: hidden; text-overflow: ellipsis; }
 
 h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; margin-left: 4px; }
 
-h1 .brand { color: var(--green); } /* a link to the articles, as the app's name is */
+.brand { color: var(--green); } /* a link to the articles, as the app's name is */
 
 .actions { display: flex; gap: 8px; }
 
@@ -139,24 +281,29 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 /* The gear while a feed is failing: in the colour Settings counts them in, also on hover, so the sign stays. */
 .icon.warn, .icon.warn:hover { color: var(--warning); }
 
-.icon, .pill, .chip, .seg, .card, .group, .brand { transition: color .15s, border-color .15s, filter .15s; }
+.icon, .pill, .chip, .seg, .card, .group, .brand, .t, .art {
+  transition: color .15s, background-color .15s, border-color .15s, filter .15s;
+}
 
 /* Hover only where there is a pointer: on a touch screen a tap would leave it stuck on. Text and icons turn to
-   the accent; Add and Save, already accent, and the green Courant brighten; a card gets an accent edge, and so does a
-   closed folder on the Feeds page (an open one has it anyway). */
+   the accent; Add and Save, already accent, darken (a lighter blue would lose contrast with their white text), and
+   the green Courant brightens; a card gets an accent edge, and so does a closed folder on the Feeds page (an open one
+   has it anyway). The level above in the heading is a link, in the accent too. */
 @media (hover: hover) {
   .icon:hover, .pill:hover, .chip:hover, .seg:hover { color: var(--accent-text); } /* a chip's count stays grey */
   input[type="file"]::file-selector-button:hover { color: var(--accent-text); }
-  .pill.primary:hover { color: var(--on-accent); filter: brightness(1.15); }
+  .pill.primary:hover { color: var(--on-accent); filter: brightness(.88); }
+  h1 .parent:hover { color: var(--accent-text); text-decoration: underline; } /* blue text: underlined, not brighter */
   .pill.danger:hover { color: var(--warning); filter: brightness(1.15); }
-  h1 .brand:hover { filter: brightness(1.15); }
-  .link:hover, .row .name a:hover, .card .src:hover, .group > summary:hover .gname {
+  .brand:hover { filter: brightness(1.15); }
+  .link:hover, .row .name a:hover, .card .src:hover, .group > summary:hover .gname, .side a:hover .t {
     color: var(--accent-text);
   }
+  .side a:hover .art { filter: brightness(.85); }
   .card:hover, .group:hover { border-color: var(--accent); }
   /* A card's image dims a little; a read one's stays grey and faded, and dims as well */
-  .card:hover img { filter: brightness(.8); }
-  .card.read:hover img { filter: grayscale(1) opacity(.7) brightness(.8); }
+  .card:hover img { filter: brightness(.85); }
+  .card.read:hover img { filter: grayscale(1) opacity(.7) brightness(.85); }
 }
 
 .i { width: 22px; height: 22px; fill: currentColor; }
@@ -171,39 +318,35 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   font-weight: 500;
 }
 
+/* The chips scroll sideways, so their row clips what's outside it: 4px of room all round for a chip's focus ring,
+   taken back by the margins, so the chips stay where they are (2px under the header's row). */
 .chips {
-  flex-basis: 100%;
+  flex-basis: calc(100% + 8px);
   display: flex;
   gap: 8px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-top: 2px;
+  margin: -2px -4px -4px;
+  padding: 4px;
 }
 
-.chips::-webkit-scrollbar { display: none; }
-
-/* The search page's bar, in the chips' place and exactly as tall as their row, so the jumps below the header land
-   as on every page (--bar): the words two thirds of it, after the 8px gap, the folder dropdown the last third.
+/* The search page's bar, under the header's row and exactly as tall as the chips', so the jumps below the header
+   land as on every page (--chips): the words two thirds of it, after the 8px gap, the folder dropdown the last third.
    Enter searches. */
 .find { flex-basis: 100%; display: flex; gap: 8px; padding-top: 2px; }
-.find input[type="search"] {
-  flex: 0 0 calc((100% - 8px) * 2 / 3);
-  height: 36px;
-  -webkit-appearance: none;
-  appearance: none;
-}
+.find input[type="search"] { flex: 0 0 calc((100% - 8px) * 2 / 3); appearance: none; }
 
-.find select { flex: 0 0 calc((100% - 8px) / 3); height: 36px; } /* both over the fields' 100% and 40px */
+.find select { flex: 0 0 calc((100% - 8px) / 3); } /* both over the fields' 100% */
 
 .chip {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
-  padding: 0 14px;
+  height: 40px;
+  padding: 0 16px;
   border: 1.5px solid transparent;
-  border-radius: 18px;
+  border-radius: 20px;
   background: var(--panel);
   font-size: 14px;
   white-space: nowrap;
@@ -211,23 +354,21 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 
 .chip span { color: var(--text2); }
 
-/* The count stays grey. */
-.chip.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); }
+/* A chosen chip, and a chosen segment (Settings); a chip's count stays grey. */
+.chip.on, .seg.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); }
 
 /* Favourites, the heart before All: a round chip with an icon in place of a name, filled while chosen. */
-.chip.heart { width: 36px; padding: 0; justify-content: center; }
+.chip.heart { width: 40px; padding: 0; justify-content: center; }
 
-.chip.heart .i { width: 18px; height: 18px; }
-
-/* Cards: as many columns as fit at 220px or more, never more than four, because a column is at least a quarter
-   of the row. One column on a phone, three on the Astra upright, four on anything wider. */
+/* Cards: as many whole ones as fit beside the sidebar, three at most, each a card's width (--tile), centred; without
+   the sidebar one, or two where they fit at near a card's width each, filling the row. */
 .grid {
-  max-width: var(--wide);
-  margin: var(--gap) auto calc(-1 * var(--gap)); /* takes back the last row's card margin (see .card) */
-  padding: 0 var(--r) 0 var(--l);
+  max-width: calc(var(--cw) + var(--pl) + var(--r));
+  margin: 0 auto calc(-1 * var(--gap)); /* takes back the last row's card margin (see .card) */
+  padding: var(--lead) var(--r) 0 var(--pl);
   display: grid;
   column-gap: var(--gap);
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(220px, (100% - 3 * var(--gap)) / 4)), 1fr));
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
 }
 
 /* Each card takes two of the grid's rows as a subgrid, image then text, so the image row is as tall as the tallest
@@ -246,7 +387,7 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   background: var(--card);
   border: 1px solid var(--divider);
   border-radius: 12px;
-  scroll-margin-top: calc(var(--bar) + 46px + var(--gap)); /* after its heart, #c<id>; 8px and the 38px chip row */
+  scroll-margin-top: calc(var(--head) + var(--chips) + var(--lead)); /* after its heart, #c<id> */
 }
 
 .card img {
@@ -256,6 +397,7 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   aspect-ratio: 16 / 9;
   object-fit: cover;
   background: var(--panel);
+  transition: filter .15s;
 }
 
 .card .text { grid-row: 2; padding: 12px 16px 16px; }
@@ -303,14 +445,12 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   width: 100%;
   height: 100%;
   background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .card .fav.on { color: var(--green); }
 
 .card .fav.on::before {
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/%3E%3C/svg%3E");
 }
 
@@ -328,7 +468,49 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
    image is black and white and a little faded too. */
 .card .open:visited, .card.read .open { color: var(--text2); }
 .card.read img { filter: grayscale(1) opacity(.7); }
-.card img { transition: filter .15s; }
+
+/* The list (View in Settings, or the header's toggle from two cards across): the cards as rows in one card, one
+   column as wide as the cards' columns, under hairlines; each its picture as a 48px square (the panel grey without
+   one), its title on two lines at most and its source line, no summary. A row under the pointer has its title in
+   the accent, rather than an accent edge. */
+.grid.rows { grid-template-columns: minmax(0, 1fr); margin-bottom: 0; }
+
+.rows .card {
+  grid-row: auto;
+  grid-template-rows: none;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  margin: 0;
+  padding: 8px 16px 8px 8px;
+  border-width: 0 1px 1px;
+  border-radius: 0;
+}
+
+.rows .card:first-of-type { border-top-width: 1px; border-radius: 12px 12px 0 0; }
+
+.rows .card:last-of-type { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+
+.rows .card img { grid-row: auto; width: 48px; height: 48px; aspect-ratio: auto; border-radius: 8px; }
+
+.rows .card:not(:has(img))::before {
+  content: "";
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.rows .card .text { grid-row: auto; grid-column: 2; padding: 0; }
+
+.rows .card h2 { margin: 0 0 2px; font-size: 15px; -webkit-line-clamp: 2; line-clamp: 2; }
+
+.rows .sum { display: none; }
+
+@media (hover: hover) {
+  .rows .card:hover { border-color: var(--divider); }
+  .rows .card:hover .open { color: var(--accent-text); }
+}
 
 .meta { margin: 0; color: var(--text2); font-size: 13px; }
 
@@ -350,17 +532,17 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 /* On the first or last page the missing button keeps its place, so the count and the other button don't move. */
 .pager .off { visibility: hidden; }
 
-/* The feeds and settings pages. */
-.list {
-  max-width: var(--narrow);
-  margin: var(--gap) auto 0;
-  padding: 0 var(--r) 0 var(--l);
+/* Settings and the feeds pages: their cards as wide as the content (--cw), as far below the header as the cards. */
+.cards {
+  max-width: calc(var(--cw) + var(--pl) + var(--r));
+  margin: 0 auto;
+  padding: var(--lead) var(--r) 0 var(--pl);
   display: grid;
   gap: 8px;
 }
 
 /* What the Feeds page comes back to: a folder (#folder-…), a feed (#feed-N) or the OPML card (#opml). */
-.group, .row, .section { scroll-margin-top: calc(var(--bar) + var(--gap)); }
+.group, .row, .section { scroll-margin-top: calc(var(--head) + var(--lead)); }
 
 /* A feed in its folder's card: a row under a hairline, its edit pencil at the end. */
 .row {
@@ -386,7 +568,7 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 
 /* A settings card with a title, as LDAC Lock's; Appearance is a row of equal segments. */
 .section {
-  padding: 20px;
+  padding: var(--gap);
   background: var(--card);
   border: 1px solid var(--divider);
   border-radius: 12px;
@@ -395,7 +577,7 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
 .section h2 { margin: 0 0 16px; font-size: 20px; font-weight: 500; }
 
 /* A card title with its numbers beside it, as a folder's on the feeds page: the failing in red, then the rest. */
-.section > .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 16px; }
+.section > .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 16px; }
 
 .section > .head h2 { margin: 0; }
 
@@ -412,11 +594,16 @@ h1 .brand { color: var(--green); } /* a link to the articles, as the app's name 
   font-size: 14px;
 }
 
-.seg.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); }
+/* Settings' list of keys: the keys in a column of their own, what they do beside them. */
+.keys { display: grid; grid-template-columns: 8em 1fr; gap: 4px var(--gap); margin: 0; }
+
+.keys dt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.keys dd { margin: 0; color: var(--text2); }
 
 /* The version and copyright, below the Settings cards: centred and grey as in LDAC Lock, --gap (16px) below the
    last card (8px margin plus the list's 8px gap). */
-.copyright { margin: 8px 0 0; color: var(--text2); font-size: 15px; text-align: center; }
+.copyright { margin: 8px 0 0; color: var(--text2); text-align: center; }
 
 /* Forms on the feeds pages: fields on the panel grey with a hairline edge, as tall as the pill buttons beside them. */
 input[type="text"], input[type="search"], select {
@@ -442,7 +629,7 @@ input[type="file"] { max-width: 100%; color: var(--text2); font: inherit; font-s
 
 input[type="file"]::file-selector-button {
   height: 40px;
-  margin-right: 10px;
+  margin-right: 8px;
   padding: 0 18px;
   border: 0;
   border-radius: 20px;
@@ -483,7 +670,7 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 
 .link { color: var(--accent-text); }
 
-.section > p.meta { margin: 0 0 12px; }
+.section > p.meta { margin: 0 0 var(--gap); }
 
 .section > p.err { margin: 0 0 6px; }
 
@@ -547,21 +734,42 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 
 .note.err { color: var(--warning); }
 
-/* One column of cards, below 488px (2 × 220px + the 16px gap + 2 × 16px margins, where .grid makes its second
-   column): what's marked .wide goes (a feed's folder in the breadcrumb, the way to Feeds on Settings, whose card
-   then keeps only its title line), and paired form fields stack. Last, so it overrides the rules above. */
-@media (max-width: 487.98px) {
+/* With the sidebar: the name, the folders and Settings are there, so the trail starts with the page's own name (a
+   feed's folder before a feed's), and the phone's parts go: the chips, the gear, the app's icon and Courant in the
+   heading. */
+@container (min-width: 1029px) {
+  .phone { display: none; }
+  h1 > .phone + .phone + * { margin-left: 0; }
+}
+
+/* On a phone, a tablet and a narrower window: no sidebar, below 1029px, where two cards and the sidebar no longer
+   fit; the folders are chips under the header, Settings is the gear, and the cards fill the width, the nearest
+   whole number of a card and a gap: one, two from 514px, three from 846px. */
+@container (max-width: 1028.98px) {
+  .app { grid-template-columns: minmax(0, 1fr); --pl: var(--l); --cw: 100cqw; --lead: var(--gap); --chips: 50px; }
+  .side, .desk { display: none; } /* .desk: only with the sidebar, as the back arrows: a phone has the app's icon */
+  .edge { background-color: var(--bg); } /* the header's, without the sidebar */
+}
+
+@container (min-width: 514px) and (max-width: 845.98px) { .app { --n: 2; } }
+@container (min-width: 846px) and (max-width: 1028.98px) { .app { --n: 3; } }
+
+/* One column of cards, below 514px: what's marked .wide goes (a feed's folder in the breadcrumb, the way to Feeds
+   on Settings, whose card then keeps only its title line, and the header's Cards or List: View is in Settings), and
+   paired form fields stack. */
+@container (max-width: 513.98px) {
   .wide { display: none; }
+  h1 .title { margin-left: 0; } /* the trail is the page's own name alone, after the app's icon */
   .section > .head:has(+ .wide) { margin-bottom: 0; }
   .pair { grid-template-columns: 1fr; }
 }
 
-/* No fades and no turning chevron for those who asked their device for less motion. */
 /* A solid header for those who asked their device for less transparency. */
 @media (prefers-reduced-transparency: reduce) {
-  .bar { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .bar { background: var(--bg); backdrop-filter: none; }
 }
 
+/* No fades and no turning chevron for those who asked their device for less motion: no transition at all. */
 @media (prefers-reduced-motion: reduce) {
-  .icon, .pill, .chip, .seg, .card, .group, .chev, .brand, .card .fav, .card img { transition: none; }
+  * { transition: none !important; }
 }

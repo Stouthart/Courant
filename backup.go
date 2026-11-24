@@ -38,7 +38,7 @@ func (b *backups) write() error {
 	if err := writeOPML(&buf, b.st); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(b.dir, 0o755); err != nil {
+	if err := os.MkdirAll(b.dir, 0o700); err != nil {
 		return err
 	}
 	names, err := b.list()
@@ -51,12 +51,20 @@ func (b *backups) write() error {
 		}
 	}
 	name := "courant-" + time.Now().Format("20060102-150405.000") + ".opml"
-	tmp := filepath.Join(b.dir, "."+name+".tmp")
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
+	tmp, err := os.CreateTemp(b.dir, ".courant-*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(b.dir, name)); err != nil { // a backup is whole or absent, never half
-		os.Remove(tmp)
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(buf.Bytes())
+	closeErr := tmp.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(b.dir, name)); err != nil { // a backup is whole or absent, never half
 		return err
 	}
 	if !slices.Contains(names, name) {

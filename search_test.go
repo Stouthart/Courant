@@ -198,7 +198,7 @@ func TestSearchPage(t *testing.T) {
 		t.Error("the empty search page isn't the bar alone, focused, with All folders")
 	}
 	if page := get("/search?q=synth", true); !strings.Contains(page, ">Synthtopia<") || !strings.Contains(page, ">Synth museum<") ||
-		!strings.Contains(page, `<span class="title">Search</span><span class="count">2</span></h1>`) ||
+		!strings.Contains(page, `<span class="title">Search</span><span class="count">2 found</span></h1>`) ||
 		strings.Contains(page, "autofocus") || !strings.Contains(page, `value="synth"`) {
 		t.Error("searching synth: not both, the read one too, with the words kept and the 2 finds in the heading")
 	}

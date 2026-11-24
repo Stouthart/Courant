@@ -71,8 +71,11 @@ func groupKey(folderID int64) string {
 // feedsPage is the Feeds page's content: one group per folder, A to Z, then the feeds without one. Handlers add a
 // note, an error or choices before rendering it.
 func (w *web) feedsPage(r *http.Request) (page, error) {
-	p := page{Title: "Feeds", Path: "/feeds", Note: note(r), Open: r.URL.Query().Get("open")}
-	var err error
+	p := page{Title: "Feeds", Path: "/feeds", Note: note(r), Open: r.URL.Query().Get("open"), Settings: true}
+	_, err := w.side(&p)
+	if err != nil {
+		return p, err
+	}
 	if p.Feeds, err = w.st.feedList(0); err != nil {
 		return p, err
 	}
@@ -215,8 +218,12 @@ func (w *web) editPage(r *http.Request, id int64) (page, error) {
 		return page{}, sql.ErrNoRows
 	}
 	p := page{Title: fs[0].Title, Parent: "Feeds", Path: fmt.Sprintf("/feeds/%d", id), Edit: fs[0], Sel: fs[0].FolderID,
-		Note: note(r),
+		Note: note(r), Settings: true,
 		Back: fmt.Sprintf("/feeds?open=%s#feed-%d", groupKey(fs[0].FolderID), id)}
+	p.Up = p.Back
+	if _, err = w.side(&p); err != nil {
+		return p, err
+	}
 	p.FolderList, err = w.st.folderList()
 	return p, err
 }
@@ -377,6 +384,7 @@ func (w *web) folderInAll(rw http.ResponseWriter, r *http.Request) {
 
 // exportFeeds downloads the feed list as OPML, the same as a backup.
 func (w *web) exportFeeds(rw http.ResponseWriter, r *http.Request) {
+	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("Content-Type", "text/x-opml; charset=utf-8")
 	rw.Header().Set("Content-Disposition",
 		fmt.Sprintf(`attachment; filename="courant-%s.opml"`, time.Now().Format("2006-01-02")))
