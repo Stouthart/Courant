@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -38,6 +39,7 @@ var (
 const (
 	maxPages = 20
 	pageTime = 20 * time.Second
+	pageHead = 512 << 10 // of an article page read for its share image, which its head names: not megabytes of page
 )
 
 // pageImages gives each new, unread item without a picture the share image of its article page (og:image): some
@@ -56,7 +58,7 @@ func (f *fetcher) pageImages(feedID int64, items []newItem) {
 			continue
 		}
 		n++
-		if body, base, err := f.page(ctx, it.Link); err == nil {
+		if body, base, err := f.page(ctx, it.Link, pageHead); err == nil {
 			it.Image = ogImage(body, base)
 		}
 	}
@@ -95,19 +97,19 @@ func (f *fetcher) findFeed(ctx context.Context, raw string) (found, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return found{}, errors.New("That isn't a web address.")
 	}
-	body, final, err := f.page(ctx, u.String())
+	body, final, err := f.page(ctx, u.String(), maxBody)
 	if err != nil {
 		return found{}, explain(err)
 	}
 	if p, err := gofeed.NewParser().Parse(bytes.NewReader(body)); err == nil {
-		return found{URL: final.String(), Title: cmp.Or(plain(p.Title), final.Host), Site: resolve(final, p.Link)}, nil
+		return named(found{URL: final.String(), Title: cmp.Or(plain(p.Title), final.Host), Site: resolve(final, p.Link)})
 	}
 	links := feedLinks(body, final)
 	switch len(links) {
 	case 0:
 		return found{}, errors.New("No feed found at that address.")
 	case 1:
-		body, feedURL, err := f.page(ctx, links[0].URL)
+		body, feedURL, err := f.page(ctx, links[0].URL, maxBody)
 		if err != nil {
 			return found{}, fmt.Errorf("The page names a feed, but it doesn't load: %v", err)
 		}
@@ -115,10 +117,19 @@ func (f *fetcher) findFeed(ctx context.Context, raw string) (found, error) {
 		if err != nil {
 			return found{}, errors.New("The page names a feed, but it isn't one.")
 		}
-		return found{URL: feedURL.String(), Title: cmp.Or(plain(p.Title), links[0].Title, final.Host),
-			Site: cmp.Or(resolve(feedURL, p.Link), final.String())}, nil
+		return named(found{URL: feedURL.String(), Title: cmp.Or(plain(p.Title), links[0].Title, final.Host),
+			Site: cmp.Or(resolve(feedURL, p.Link), resolve(nil, final.String()))})
 	}
 	return found{Choices: links}, nil
+}
+
+// named is a feed found, its name within maxName; an address longer than maxAddr, as a redirect can give, is none.
+func named(f found) (found, error) {
+	if len(f.URL) > maxAddr {
+		return found{}, errors.New("That feed's address is too long.")
+	}
+	f.Title = clip(f.Title, maxName)
+	return f, nil
 }
 
 // explain turns a failed fetch into a sentence for the Add form.
@@ -141,21 +152,26 @@ func explain(err error) error {
 	return fmt.Errorf("Couldn't load that address: %v", err)
 }
 
-// page fetches an address as the fetcher does and returns the body and the address it ended at.
-func (f *fetcher) page(ctx context.Context, addr string) ([]byte, *url.URL, error) {
+// page fetches an address as the fetcher does and returns the body and the address it ended at: the whole body, an
+// error past maxBody, or with a lower limit its first limit bytes, the rest unread.
+func (f *fetcher) page(ctx context.Context, addr string, limit int64) ([]byte, *url.URL, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", accept+", text/html;q=0.8")
-	resp, err := (&http.Client{Transport: f.tr}).Do(req)
+	resp, err := (&http.Client{Transport: f.tr, CheckRedirect: redirect}).Do(req)
 	if err != nil {
 		return nil, nil, bare(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, nil, &statusError{resp.StatusCode, resp.Status}
+	}
+	if limit < maxBody {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+		return body, resp.Request.URL, err
 	}
 	body, err := readBody(resp.Body)
 	return body, resp.Request.URL, err
@@ -177,7 +193,7 @@ func feedLinks(body []byte, base *url.URL) []choice {
 		}
 		if u := resolve(base, html.UnescapeString(a["href"])); u != "" && !seen[u] {
 			seen[u] = true
-			all = append(all, choice{URL: u, Title: plain(a["title"])})
+			all = append(all, choice{URL: u, Title: clip(plain(a["title"]), maxName)})
 		}
 	}
 	var posts []choice

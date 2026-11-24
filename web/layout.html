@@ -17,6 +17,7 @@
 <title>Courant › {{with .Parent}}{{.}} › {{end}}{{.Title}}</title>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <div class="edge"></div>
 <div class="app">
 {{template "side" .}}
@@ -30,8 +31,8 @@
 {{end}}
 
 {{/* The sidebar, on a wide screen, one column of the page: the app's icon and name, as tall as the header, the way to
-   All; the folders, as a phone has them as chips: Favourites, All and each folder with its unread count, the open one
-   chosen; and Settings at the foot, with the version, or in the warning colour the feeds failing. It stays while the
+   All; the folders, as a phone has them as chips: Favorites, All and each folder with its unread count, the open one
+   chosen; and Settings at the foot, with the version, or in the warning color the feeds failing. It stays while the
    articles scroll, and scrolls on its own when it's longer than the window. Its keys are the chips' and the gear's,
    on the same addresses. */}}
 {{define "side"}}<aside class="side">
@@ -39,11 +40,12 @@
 <div class="side-body">
 <h2>Folders</h2>
 <nav class="list" aria-label="Folders">
-<a{{if .Favourites}} class="on" aria-current="page"{{end}} href="/favourites" accesskey="f" title="Favourites · ⌃⌥F"><span class="art">{{if .Favourites}}{{template "i-heart-on"}}{{else}}{{template "i-heart"}}{{end}}</span><span class="t">Favourites</span></a>
-{{$all := and (eq .Folder 0) (not .Favourites) (not .Search) (not .Settings)}}<a{{if $all}} class="on" aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/"{{if eq .NextChip "/"}} accesskey="k"{{else if eq .PrevChip "/"}} accesskey="j"{{end}}><span class="art">{{template "i-feed"}}</span><span class="t">All</span>{{with .Total}}<span class="n">{{num .}}</span>{{end}}</a>
+<a class="favorites{{if .Favorites}} on{{end}}"{{if .Favorites}} aria-current="page"{{end}} href="/favorites" accesskey="f" title="Favorites · ⌃⌥F"><span class="art">{{template "i-heart"}}</span><span class="t">Favorites</span></a>
+{{$all := and (eq .Folder 0) (not .Favorites) (not .Search) (not .Settings)}}<a{{if $all}} class="on" aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/"{{if eq .NextChip "/"}} accesskey="k"{{else if eq .PrevChip "/"}} accesskey="j"{{end}}><span class="art">{{template "i-feed"}}</span><span class="t">All</span>{{with .Total}}<span class="n">{{num .}}</span>{{end}}</a>
 {{range .Folders}}{{$on := and (eq .ID $.Folder) (not $.Search)}}<a{{if $on}} class="on" aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}"{{if eq (printf "/%s" .Slug) $.NextChip}} accesskey="k"{{else if eq (printf "/%s" .Slug) $.PrevChip}} accesskey="j"{{end}}><span class="art">{{template "i-folder"}}</span><span class="t">{{.Name}}</span>{{with .Unread}}<span class="n">{{num .}}</span>{{end}}</a>
 {{end}}</nav>
-</div>
+{{with .Logo}}<div class="side-logo"><img src="{{.}}" alt="Logo"></div>
+{{end}}</div>
 <div class="side-foot"><a{{if .Settings}} class="on"{{if ne .Path "/settings"}} aria-current="true"{{end}}{{end}} href="{{.SettingsLink}}" accesskey="," title="{{if eq .Path "/settings"}}Close Settings{{else}}Settings{{end}}{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥,"><span class="art">{{template "i-settings"}}</span><span class="txt"><span class="t">Settings</span>{{with .Failing}}<span class="meta err">{{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing</span>{{else}}<span class="meta">Courant {{version}}</span>{{end}}</span></a></div>
 </aside>{{end}}
 

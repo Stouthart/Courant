@@ -17,8 +17,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSlug(t *testing.T) {
@@ -200,12 +202,16 @@ func TestRefreshFolder(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		return rec.Body.String()
 	}
-	field := fmt.Sprintf(`<input type="hidden" name="folder" value="%d"><button class="icon" accesskey="r"`, music.Int64)
+	field := fmt.Sprintf(`<input type="hidden" name="folder" value="%d"><button class="icon spin" accesskey="r"`,
+		music.Int64)
 	for path, want := range map[string]bool{"/music": true, fmt.Sprintf("/search?q=x&folder=%d", music.Int64): true,
-		"/": false, "/favourites": false, "/search?q=x": false} {
+		"/": false, "/search?q=x": false} {
 		if page := get(path); strings.Contains(page, field) != want || !strings.Contains(page, `action="/refresh"`) {
 			t.Errorf("%s: Refresh's form names Music: %v, want %v", path, !want, want)
 		}
+	}
+	if strings.Contains(get("/favorites"), `action="/refresh"`) { // what you kept: nothing a check would add to
+		t.Error("Favorites has a Refresh")
 	}
 	src := regexp.MustCompile(`class="src" href="([^"]+)"`)
 	st.addItems(m, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: 1000}})
@@ -365,7 +371,7 @@ func TestSaveFeedDuringCheck(t *testing.T) {
 
 // TestAccessKeys checks the keyboard on every kind of page: each key on the link or button already there for it, the
 // sidebar's first and then the header's, both on the same addresses (one or the other shows); K and J on the folders
-// either side of the current one, All first, Favourites before it, a feed's folder its own, none on a search; N and P
+// either side of the current one, All first, Favorites before it, a feed's folder its own, none on a search; N and P
 // on the pager.
 func TestAccessKeys(t *testing.T) {
 	st := newTestStore(t)
@@ -411,19 +417,19 @@ func TestAccessKeys(t *testing.T) {
 	news := get("/news")
 	older, src := at(news, `href="([^"]+)" accesskey="n"`), at(news, `class="src" href="([^"]+)"`) // a feed's page
 	// The sidebar's keys come first: its name, the folders (K and J as the chips have them), Settings.
-	side := func(jk string) string { return "a>/ f>/favourites " + jk + ",>/settings " }
-	header := "a>/ s>/search r> v> ,>/settings f>/favourites " // the heading's name, Search, Refresh, View, the gear
+	side := func(jk string) string { return "a>/ f>/favorites " + jk + ",>/settings " }
+	header := "a>/ r> s>/search v> ,>/settings f>/favorites " // the heading's name, Refresh, Search, View, the gear
 	for path, want := range map[string]string{
 		"/":                         side("k>/music ") + header + "k>/music n>/",
 		"/music":                    side("j>/ k>/news ") + header + "j>/ k>/news",
 		"/news":                     side("j>/music ") + header + "j>/music n>/news",
 		older:                       side("j>/music ") + header + "j>/music p>/news",
 		src:                         side("j>/music ") + header + "j>/music n>" + src,
-		"/favourites":               side("k>/ ") + header + "k>/",
-		"/search?q=t":               side("") + "a>/ s>/ r> v> ,>/settings n>/search",
-		"/settings":                 "a>/ f>/favourites ,>/ a>/ ,>/", // the sidebar\'s Settings and a phone\'s gear close it
-		"/feeds":                    side("") + "a>/ ,>/settings",    // the app's icon, then the back arrow
-		fmt.Sprintf("/feeds/%d", m): side("") + "a>/",
+		"/favorites":                side("k>/ ") + strings.Replace(header, "r> ", "", 1) + "k>/", // none there
+		"/search?q=t":               side("") + "a>/ r> s>/ v> ,>/settings n>/search",
+		"/settings":                 "a>/ f>/favorites ,>/ a>/ ,>/", // the sidebar\'s Settings and a phone\'s gear close it
+		"/feeds":                    side("") + "a>/ ,>/settings",   // the app's icon; without the sidebar Settings' key on a link
+		fmt.Sprintf("/feeds/%d", m): side("") + "a>/ ,>/settings",
 	} {
 		if got := keys(get(path)); got != want {
 			t.Errorf("%s: keys %q, want %q", path, got, want)
@@ -431,7 +437,7 @@ func TestAccessKeys(t *testing.T) {
 	}
 }
 
-// TestSidebar checks the sidebar on each kind of page: Favourites, All and the folders with their unread counts, the
+// TestSidebar checks the sidebar on each kind of page: Favorites, All and the folders with their unread counts, the
 // page's own one chosen (a feed's folder too, as part of it), none on a search, and Settings chosen on Settings and
 // the feeds pages, with no folder; and the heading's count beside it.
 func TestSidebar(t *testing.T) {
@@ -445,7 +451,8 @@ func TestSidebar(t *testing.T) {
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		return rec.Body.String()
 	}
-	chosen := regexp.MustCompile(`<a class="on" aria-current="(page|true)" href="([^"]+)"`)
+	// the sidebar's chosen row: class "on", or "favorites on" for Favorites (a chip's "chip on" isn't one)
+	chosen := regexp.MustCompile(`<a class="(?:favorites )?on" aria-current="(page|true)" href="([^"]+)"`)
 	on := func(page string) string { // the sidebar's chosen rows, as current>address
 		var out []string
 		for _, m := range chosen.FindAllStringSubmatch(page, -1) {
@@ -459,7 +466,7 @@ func TestSidebar(t *testing.T) {
 		t.Fatal("no feed link on /news")
 	}
 	for path, want := range map[string]string{
-		"/": "page>/", "/news": "page>/news", "/favourites": "page>/favourites", feed[1]: "true>/news",
+		"/": "page>/", "/news": "page>/news", "/favorites": "page>/favorites", feed[1]: "true>/news",
 		"/search?q=t": "", "/settings": "", "/settings?back=%2Fnews": "", // lit there, but closing: not this page
 		"/feeds": "true>/settings?back=%2Ffeeds",
 	} {
@@ -525,11 +532,11 @@ func TestView(t *testing.T) {
 		t.Fatalf("List: %d to %q, cookies %v", rec.Code, rec.Header().Get("Location"), c)
 	}
 	page := do(http.MethodGet, "/news", "", "view=list").Body.String()
-	if !strings.Contains(page, `<main class="grid rows">`) ||
+	if !strings.Contains(page, `<main class="grid rows" id="main" tabindex="-1">`) ||
 		!strings.Contains(page, `name="view" value="cards" accesskey="v" title="Cards · ⌃⌥V"`) {
 		t.Error("with List, /news isn't rows, or its toggle doesn't offer Cards")
 	}
-	if page := do(http.MethodGet, "/news", "", "").Body.String(); !strings.Contains(page, `<main class="grid">`) ||
+	if page := do(http.MethodGet, "/news", "", "").Body.String(); !strings.Contains(page, `<main class="grid" id="main" tabindex="-1">`) ||
 		!strings.Contains(page, `name="view" value="list" accesskey="v" title="List · ⌃⌥V"`) {
 		t.Error("by default, /news isn't cards, or its toggle doesn't offer List")
 	}
@@ -548,7 +555,7 @@ func TestView(t *testing.T) {
 }
 
 // TestFailingGear checks the way to Settings on every page: the gear (a phone's) and the sidebar's Settings in the
-// warning colour, naming the failing feeds, while a feed is failing; plain, the sidebar's with the version, while none
+// warning color, naming the failing feeds, while a feed is failing; plain, the sidebar's with the version, while none
 // is.
 func TestFailingGear(t *testing.T) {
 	st := newTestStore(t)
@@ -578,7 +585,7 @@ func TestFailingGear(t *testing.T) {
 		}
 		want := `" accesskey="," title="Settings · ` + n + ` failing · ⌃⌥," aria-label="Settings, ` + n + ` failing">`
 		side := ` · ` + n + ` failing · ⌃⌥,"><span class="art">` // the red line under it is the sign
-		for _, path := range []string{"/", "/news", "/favourites", "/search?q=x"} {
+		for _, path := range []string{"/", "/news", "/favorites", "/search?q=x"} {
 			if page := get(path); !strings.Contains(page, `<a class="icon phone warn" href="/settings?back=`) ||
 				!strings.Contains(page, want) || !strings.Contains(page, side) ||
 				!strings.Contains(page, `<span class="meta err">`+n+` failing</span>`) {
@@ -609,14 +616,14 @@ func TestSettingsFeedsCard(t *testing.T) {
 	}
 	page := get("/settings")
 	if !strings.Contains(page, `<a class="pill primary wide" href="/feeds">`) || // blue, as Add on Feeds
-		!strings.Contains(page, "1 feed · 0 unread</span></div>") || strings.Contains(page, "failing") {
+		!strings.Contains(page, "1 feed · 0 unread · 0 read</span></div>") || strings.Contains(page, "failing") {
 		t.Error("Settings lacks the Feeds card or its totals, or counts failing feeds when none fail")
 	}
 	// The unread total also counts a folder left out of All.
 	st.addItems(fid, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: 1000}})
 	news, _ := st.folderID("News")
 	st.setInAll(news.Int64, false)
-	if !strings.Contains(get("/settings"), "1 feed · 1 unread</span></div>") {
+	if !strings.Contains(get("/settings"), "1 feed · 1 unread · 0 read</span></div>") {
 		t.Error("the unread total leaves out a folder that's left out of All")
 	}
 	if _, err := st.db.Exec(`UPDATE feeds SET errors = 1 WHERE id = ?`, fid); err != nil {
@@ -625,7 +632,7 @@ func TestSettingsFeedsCard(t *testing.T) {
 	if !strings.Contains(get("/settings"), `<span class="err">1 failing</span>`) {
 		t.Error("Settings doesn't count the failing feed")
 	}
-	if feeds := get("/feeds"); !strings.Contains(feeds, `href="/settings" accesskey=","`) {
+	if feeds := get("/feeds"); !strings.Contains(feeds, `<a class="icon desk" href="/settings" title="Back to Settings"`) {
 		t.Error("the Feeds page's back arrow doesn't lead to Settings")
 	}
 }
@@ -657,14 +664,14 @@ func TestStaticAddresses(t *testing.T) {
 }
 
 // TestHideRead checks Settings › Read articles: Hide, the default and the left one, leaves the read ones out of All,
-// a folder and a feed, and out of the counts the pager shows, but not out of Favourites; Show is the one choice kept
+// a folder and a feed, and out of the counts the pager shows, but not out of Favorites; Show is the one choice kept
 // in a cookie; a cookie from before, "hide", still hides; an unknown value is refused.
 func TestHideRead(t *testing.T) {
 	st := newTestStore(t)
 	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
 	st.addItems(fid, []newItem{{GUID: "r", Title: "Read one", Link: "https://example.com/r", Published: 1000, Read: true},
 		{GUID: "u", Title: "Unread one", Link: "https://example.com/u", Published: 2000}})
-	if _, err := st.db.Exec(`UPDATE items SET favourite_at = 1 WHERE guid = 'r'`); err != nil {
+	if _, err := st.db.Exec(`UPDATE items SET favorite_at = 1 WHERE guid = 'r'`); err != nil {
 		t.Fatal(err)
 	}
 	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
@@ -688,8 +695,8 @@ func TestHideRead(t *testing.T) {
 			t.Errorf("%s, showing read articles: not both", path)
 		}
 	}
-	if page := get("/favourites", ""); !strings.Contains(page, ">Read one<") {
-		t.Error("Favourites left out a read favourite")
+	if page := get("/favorites", ""); !strings.Contains(page, ">Read one<") {
+		t.Error("Favorites left out a read favorite")
 	}
 	if _, err := st.markRead(2); err != nil {
 		t.Fatal(err)
@@ -724,7 +731,7 @@ func TestHideRead(t *testing.T) {
 
 // TestKeptForHearts checks that with read articles hidden, an article opened from a list stays on that list, read, so
 // Back finds it there for its heart, also after the heart, on a later page of the list, and after a visit to Settings
-// or Feeds; but showing another list (All, another folder, Favourites, the search bar, a search) or Refresh lets go of
+// or Feeds; but showing another list (All, another folder, Favorites, the search bar, a search) or Refresh lets go of
 // them. The cookie has no expiry, keeps keptMax at most, and an article opened from another list starts anew. Without
 // Hide, or without the list it came from, nothing is kept.
 func TestKeptForHearts(t *testing.T) {
@@ -829,21 +836,21 @@ func TestKeptForHearts(t *testing.T) {
 		!strings.Contains(page, `<span class="t">News</span><span class="n">11</span>`) {
 		t.Error("back on /news: the opened article isn't there as read, or it counts as unread")
 	}
-	if rec := do(http.MethodPost, fmt.Sprintf("/favourites/%d", n0), url.Values{"on": {"1"}, "back": {"/news"}}); rec.Code != http.StatusSeeOther {
+	if rec := do(http.MethodPost, fmt.Sprintf("/favorites/%d", n0), url.Values{"on": {"1"}, "back": {"/news"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("its heart: %d", rec.Code)
 	}
-	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`formaction="/favourites/%d" name="on" value="0"`, n0)) {
-		t.Error("after its heart: not there as a favourite")
+	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`formaction="/favorites/%d" name="on" value="0"`, n0)) {
+		t.Error("after its heart: not there as a favorite")
 	}
-	if rec := do(http.MethodPost, fmt.Sprintf("/favourites/%d", n0), url.Values{"on": {"0"}, "back": {"/news"}}); rec.Code != http.StatusSeeOther {
-		t.Fatalf("its heart off again: %d", rec.Code) // so Favourites, below, doesn't show it as one
+	if rec := do(http.MethodPost, fmt.Sprintf("/favorites/%d", n0), url.Values{"on": {"0"}, "back": {"/news"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("its heart off again: %d", rec.Code) // so Favorites, below, doesn't show it as one
 	}
 	for _, path := range []string{"/settings", "/feeds", fmt.Sprintf("/news?before=%d-%d", now+60, id("News 11")+1)} {
 		do(http.MethodGet, path, nil) // not another list: Settings, Feeds, a page of this one
 		shows("/news", "News 0")
 	}
 	q := url.Values{"q": {"nomatch"}}.Encode() // a search shows read ones too, so one that finds nothing
-	for _, other := range []string{"/", "/music", "/favourites", "/search", "/search?" + q} {
+	for _, other := range []string{"/", "/music", "/favorites", "/search", "/search?" + q} {
 		open("News 0", "/news")
 		hides(other, "News 0") // another list doesn't show it, and showing it lets go
 		if _, ok := jar["kept"]; ok {
@@ -921,7 +928,7 @@ func TestKeptBackgroundRequests(t *testing.T) {
 		{http.MethodGet, "Sec-Fetch-Site", "same-site"},
 	} {
 		t.Run(tc.method+"/"+tc.header, func(t *testing.T) {
-			for _, path := range []string{"/search", "/favourites", "/read/1?back=/news"} {
+			for _, path := range []string{"/search", "/favorites", "/read/1?back=/news"} {
 				if _, err := st.db.Exec(`UPDATE items SET read = 0 WHERE id = 1`); err != nil {
 					t.Fatal(err)
 				}
@@ -1019,17 +1026,124 @@ func TestFirstImagesEager(t *testing.T) {
 			}
 		}
 	}
-	check("/news", pageSize-2, 1, 3, 4, 5)
+	check("/news", pageSize-2, 1, 3, 4, 5, 6, 7)
 	older := regexp.MustCompile(`href="(/news\?before=\d+-\d+)" accesskey="n"`).FindStringSubmatch(get("/news"))
 	if older == nil {
 		t.Fatal("no Older link")
 	}
-	check(older[1], 9, pageSize+1, pageSize+2, pageSize+3, pageSize+4)
+	check(older[1], 9, pageSize+1, pageSize+2, pageSize+3, pageSize+4, pageSize+5, pageSize+6)
 }
 
-// TestFavourites checks the hearts: one on a card brings the page back at that card; the heart chip, there on every
-// page, filled on Favourites; a favourite outlives the 30 days; and taking it out again.
-func TestFavourites(t *testing.T) {
+// TestFavorites checks the hearts: one on a card brings the page back at that card; the heart chip, there on every
+// page, filled on Favorites; a favorite outlives the 30 days; and taking it out again.
+// TestCloses: without the sidebar, Settings, Feeds and a feed's page end their header on a round ✕ (the sidebar's
+// pages have a back arrow): Settings' back where it was opened from, with ⌃⌥,; Feeds' to Settings; a feed's to Feeds.
+// There ⌃⌥, opens Settings as from any page, back to them again. No chips there: those are the article lists'.
+func TestCloses(t *testing.T) {
+	st := newTestStore(t)
+	news := mustFolder(t, st, "News")
+	fid := mustFeed(t, st, news, "https://example.com/feed")
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	header := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		_, b, _ := strings.Cut(rec.Body.String(), `<header class="bar">`)
+		b, _, _ = strings.Cut(b, "</header>")
+		return b
+	}
+	// Settings' key and back: Feeds as it was, its folder open again, without the one-time note.
+	key := groupKey(news.Int64)
+	link := func(page, pattern string) string {
+		t.Helper()
+		m := regexp.MustCompile(pattern).FindStringSubmatch(page)
+		if m == nil {
+			t.Fatalf("no %s", pattern)
+		}
+		return html.UnescapeString(m[1])
+	}
+	toSettings := link(header("/feeds?open="+key+"&msg=added"), `<a class="phone shortcut" href="([^"]+)" accesskey=","`)
+	if want := "/settings?back=" + url.QueryEscape("/feeds?open="+key); toSettings != want {
+		t.Errorf("Feeds' Settings key goes to %s, want %s", toSettings, want)
+	}
+	back := link(header(toSettings), `<a class="icon phone" href="([^"]+)" accesskey=","`)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, back, nil))
+	if !strings.Contains(rec.Body.String(), `<details class="group" id="`+key+`" name="folders" open>`) {
+		t.Errorf("back from Settings at %s, the News folder isn't open", back)
+	}
+	// Feeds shown after a failed post (Add without an address): back to Feeds itself, not to the post's address.
+	r := httptest.NewRequest(http.MethodPost, "/feeds/add", strings.NewReader("url="))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if !strings.Contains(rec.Body.String(), `<a class="phone shortcut" href="/settings?back=%2Ffeeds" accesskey=","`) {
+		t.Error("Feeds after a failed Add sends Settings back to the post's address")
+	}
+	const x = `<path d="M19 6.41L17.59 5`
+	for path, want := range map[string]string{
+		"/settings?back=%2Fnews":      `<a class="icon phone" href="/news" accesskey="," title="Close Settings · ⌃⌥," aria-label="Close Settings">`,
+		"/feeds":                      `<a class="icon phone" href="/settings" title="Close" aria-label="Back to Settings">`,
+		fmt.Sprintf("/feeds/%d", fid): `<a class="icon phone" href="/feeds`,
+	} {
+		b := header(path)
+		if !strings.Contains(b, want) || !strings.Contains(b, x) || strings.Contains(b, `class="chips`) {
+			t.Errorf("%s: no ✕ as %s, or chips", path, want)
+		}
+	}
+}
+
+// TestFavicon serves the tab's icon at /favicon.ico, where Safari looks for it, rather than sending it on to All.
+func TestFavicon(t *testing.T) {
+	st := newTestStore(t)
+	w := newWeb(st, nil, &backups{st: st, dir: t.TempDir()})
+	rec := httptest.NewRecorder()
+	w.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || len(w.favicon) == 0 ||
+		rec.Body.String() != string(w.favicon) {
+		t.Errorf("/favicon.ico: %d %q, %d bytes; want 200 image/png, the favicon's %d", rec.Code,
+			rec.Header().Get("Content-Type"), rec.Body.Len(), len(w.favicon))
+	}
+	r := httptest.NewRequest(http.MethodGet, "/favicon.ico", nil)
+	r.Header.Set("If-None-Match", rec.Header().Get("ETag"))
+	same := httptest.NewRecorder()
+	w.routes().ServeHTTP(same, r)
+	if same.Code != http.StatusNotModified {
+		t.Errorf("asked whether it changed, with its ETag %q: %d, want 304", rec.Header().Get("ETag"), same.Code)
+	}
+}
+
+// TestFavoritesMoved follows the Favorites' address before the US spelling, /favourites, to /favorites, with its
+// query, and takes a heart from a page still open from before it at its old address, back to that page's place.
+func TestFavoritesMoved(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	st.addItems(fid, []newItem{{GUID: "a", Title: "A", Link: "https://example.com/a", Published: 1000}})
+	cards, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10)
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	for from, to := range map[string]string{"/favourites": "/favorites", "/favourites?before=9-2": "/favorites?before=9-2"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, from, nil))
+		if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != to {
+			t.Errorf("%s: %d to %q; want 308 to %s", from, rec.Code, rec.Header().Get("Location"), to)
+		}
+	}
+	id := cards[0].ID
+	r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/favourites/%d", id), strings.NewReader("on=1&back=%2Fnews%3Fbefore%3D9-2"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	favs, _ := st.articles(scope{favorites: true}, math.MaxInt64, math.MaxInt64, 10)
+	if want := fmt.Sprintf("/news?before=9-2#c%d", id); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want || len(favs) != 1 {
+		t.Errorf("an old page's heart: %d to %q, %d favorites; want 303 to %s, 1", rec.Code, rec.Header().Get("Location"), len(favs), want)
+	}
+	fs := []folder{{Name: "Favorites"}, {Name: "Favourites"}}
+	withSlugs(fs)
+	if fs[0].Slug != "favorites-2" || fs[1].Slug != "favourites-2" {
+		t.Errorf("folders named Favorites and Favourites got %q and %q; want favorites-2, favourites-2", fs[0].Slug, fs[1].Slug)
+	}
+}
+
+func TestFavorites(t *testing.T) {
 	st := newTestStore(t)
 	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
 	st.addItems(fid, []newItem{{GUID: "old", Title: "Old", Link: "https://example.com/old", Published: 1000},
@@ -1043,38 +1157,38 @@ func TestFavourites(t *testing.T) {
 		return rec.Body.String()
 	}
 	post := func(on string, back string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/favourites/%d", old),
+		r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/favorites/%d", old),
 			strings.NewReader(url.Values{"on": {on}, "back": {back}}.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		return rec
 	}
-	if page := get("/news"); !strings.Contains(page, `<a class="chip heart" href="/favourites"`) ||
-		!strings.Contains(page, fmt.Sprintf(`formaction="/favourites/%d" name="on" value="1"`, old)) {
+	if page := get("/news"); !strings.Contains(page, `<a class="chip heart" href="/favorites"`) ||
+		!strings.Contains(page, fmt.Sprintf(`formaction="/favorites/%d" name="on" value="1"`, old)) {
 		t.Fatal("before: no heart chip, or no heart on the card")
 	}
 	if rec := post("1", "/news?before=5-5"); rec.Code != http.StatusSeeOther ||
 		rec.Header().Get("Location") != fmt.Sprintf("/news?before=5-5#c%d", old) {
 		t.Fatalf("adding it: %d to %q", rec.Code, rec.Header().Get("Location"))
 	}
-	page := get("/favourites")
-	if !strings.Contains(page, ">Old<") || strings.Contains(page, ">New<") || !strings.Contains(page, "› Favourites</title>") ||
-		!strings.Contains(page, `<a class="chip heart on" aria-current="page" href="/favourites"`) ||
+	page := get("/favorites")
+	if !strings.Contains(page, ">Old<") || strings.Contains(page, ">New<") || !strings.Contains(page, "› Favorites</title>") ||
+		!strings.Contains(page, `<a class="chip heart on" aria-current="page" href="/favorites"`) ||
 		strings.Contains(page, `class="chip on"`) || !strings.Contains(page, `class="fav on"`) {
-		t.Error("the Favourites page doesn't list just the favourite, with its chip chosen and a filled heart")
+		t.Error("the Favorites page doesn't list just the favorite, with its chip chosen and a filled heart")
 	}
 	if err := st.prune(3000); err != nil { // both are past the 30 days
 		t.Fatal(err)
 	}
 	if cards, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10); len(cards) != 1 || cards[0].ID != old {
-		t.Errorf("after pruning: %+v, want only the favourite", cards)
+		t.Errorf("after pruning: %+v, want only the favorite", cards)
 	}
-	if rec := post("0", "/favourites"); rec.Code != http.StatusSeeOther {
+	if rec := post("0", "/favorites"); rec.Code != http.StatusSeeOther {
 		t.Fatalf("taking it out: %d", rec.Code)
 	}
-	if page := get("/favourites"); strings.Contains(page, ">Old<") || !strings.Contains(page, `class="chip heart on"`) {
-		t.Error("taken out, it's still a favourite, or the chip went")
+	if page := get("/favorites"); strings.Contains(page, ">Old<") || !strings.Contains(page, `class="chip heart on"`) {
+		t.Error("taken out, it's still a favorite, or the chip went")
 	}
 	if rec := post("2", "/"); rec.Code != http.StatusBadRequest {
 		t.Errorf("on=2: %d, want 400", rec.Code)
@@ -1082,6 +1196,52 @@ func TestFavourites(t *testing.T) {
 }
 
 // TestImportErrors checks that an import without a file, or with one over 4 MB, says so on the Feeds page, in red,
+// TestSkipToContent: every page starts with Skip to content, to its one main, which can take the focus.
+func TestSkipToContent(t *testing.T) {
+	st := newTestStore(t)
+	id := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	for _, path := range []string{"/", "/news", "/favorites", "/search?q=example", "/settings", "/feeds", fmt.Sprintf("/feeds/%d", id)} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		page := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(page, "<body>\n<a class=\"skip\" href=\"#main\">Skip to content</a>\n") ||
+			strings.Count(page, "<main") != 1 || strings.Count(page, `<main class="`) != strings.Count(page, `" id="main" tabindex="-1"`) {
+			t.Errorf("%s (%d): Skip to content isn't first, or not to the page's one main", path, rec.Code)
+		}
+	}
+}
+
+// TestSmallForms: a posted form is read whole before its handler, 64 KB at most: one too large is refused (413), and
+// one that isn't well-formed (400), nothing done for either; also a multipart one, whose file part would otherwise
+// go to the disk, and one with more after its closing boundary: the whole body counts. The uploads keep their own
+// limits.
+func TestSmallForms(t *testing.T) {
+	h := newWeb(newTestStore(t), nil, nil).routes()
+	file := "--b\r\nContent-Disposition: form-data; name=\"theme\"\r\n\r\ndark\r\n" +
+		"--b\r\nContent-Disposition: form-data; name=\"x\"; filename=\"x\"\r\n\r\n" + strings.Repeat("x", maxForm) + "\r\n--b--\r\n"
+	// A small form, and after its closing boundary more than the rest of the 64 KB, which the parser stops before.
+	tail := "--b\r\nContent-Disposition: form-data; name=\"theme\"\r\n\r\ndark\r\n--b--\r\n" + strings.Repeat("x", maxForm)
+	for _, c := range []struct {
+		body, contentType string
+		want              int
+	}{
+		{"theme=dark", "application/x-www-form-urlencoded", http.StatusSeeOther},
+		{"theme=dark&x=%", "application/x-www-form-urlencoded", http.StatusBadRequest},
+		{"theme=dark&x=" + strings.Repeat("x", maxForm), "application/x-www-form-urlencoded", http.StatusRequestEntityTooLarge},
+		{file, "multipart/form-data; boundary=b", http.StatusRequestEntityTooLarge},
+		{tail, "multipart/form-data; boundary=b", http.StatusRequestEntityTooLarge},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/settings/theme", strings.NewReader(c.body))
+		r.Header.Set("Content-Type", c.contentType)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if got := rec.Header().Get("Set-Cookie"); rec.Code != c.want || (got != "") != (c.want == http.StatusSeeOther) {
+			t.Errorf("%.24q…: %d, cookie %q; want %d, and a cookie only when taken", c.body, rec.Code, got, c.want)
+		}
+	}
+}
+
 // as a file that isn't OPML does.
 func TestImportErrors(t *testing.T) {
 	st := newTestStore(t)
@@ -1151,7 +1311,7 @@ func TestEmptyLaterPage(t *testing.T) {
 }
 
 // BenchmarkPages serves the pages as a browser gets them, gzipped, from a database about the router's size: 11
-// folders, 99 feeds and 10,000 articles over 30 days, 70 % read, a few favourites.
+// folders, 99 feeds and 10,000 articles over 30 days, 70 % read, a few favorites.
 func BenchmarkPages(b *testing.B) {
 	st, err := openStore(filepath.Join(b.TempDir(), "courant.db"))
 	if err != nil {
@@ -1165,7 +1325,7 @@ func BenchmarkPages(b *testing.B) {
 		WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i < 98)
 		INSERT INTO feeds (folder_id, title, url) SELECT i / 9 + 1, 'Feed' || i, 'https://example.com/f' || i FROM n;
 		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 10000)
-		INSERT INTO items (feed_id, guid, title, link, summary, image, published, read, favourite_at)
+		INSERT INTO items (feed_id, guid, title, link, summary, image, published, read, favorite_at)
 		SELECT i %% 99 + 1, 'g' || i,
 			CASE i %% 20 WHEN 0 THEN 'Apple announces the ' WHEN 1 THEN 'De nieuwe ' ELSE 'An article about the ' END ||
 				'thing number ' || i,
@@ -1180,7 +1340,7 @@ func BenchmarkPages(b *testing.B) {
 		b.Fatal(err)
 	}
 	h := newWeb(st, nil, &backups{st: st, dir: b.TempDir()}).routes()
-	for _, path := range []string{"/", "/folder3", "/folder3/feed27", "/favourites", "/search?q=apple", "/search?q=de",
+	for _, path := range []string{"/", "/folder3", "/folder3/feed27", "/favorites", "/search?q=apple", "/search?q=de",
 		"/feeds", "/settings"} {
 		b.Run(strings.NewReplacer("/", "_", "?", "_", "=", "_").Replace(path), func(b *testing.B) {
 			for b.Loop() {
@@ -1242,5 +1402,149 @@ func TestHSTS(t *testing.T) {
 		if got != want {
 			t.Errorf("TLS %v: %q, want %q", secure, got, want)
 		}
+		// Courant's own pages alone.
+		for _, name := range []string{"Cross-Origin-Resource-Policy", "Cross-Origin-Opener-Policy"} {
+			if got := rec.Header().Get(name); got != "same-origin" {
+				t.Errorf("TLS %v: %s %q, want same-origin", secure, name, got)
+			}
+		}
+	}
+}
+
+// TestAddFeedWait: Add feed answers within addWait also when the new feed's first check takes longer: the feed is
+// added, its page says the check is still under way, and the check is seen through. Names come in within maxName,
+// and an address too long is refused.
+func TestAddFeedWait(t *testing.T) {
+	st := newTestStore(t)
+	var asked atomic.Int32
+	release := make(chan struct{})
+	freed := sync.OnceFunc(func() { close(release) })
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if asked.Add(1) > 1 { // its first check, after Add feed found it: slow
+			<-release
+		}
+		io.WriteString(rw, `<rss version="2.0"><channel><title>`+strings.Repeat("F", 500)+`</title>
+			<item><title>One</title><link>https://example.com/1</link></item></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	old := addWait
+	addWait = 200 * time.Millisecond
+	defer func() { addWait = old }()
+	bk := &backups{st: st, dir: t.TempDir()}
+	h := newWeb(st, f, bk).routes()
+	page := func(target string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		return rec.Body.String()
+	}
+	post := func(form url.Values) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/feeds/add", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	bk.mu.Lock() // a backup that doesn't get on, as on a slow drive: the answer doesn't wait for it either
+	unblock := sync.OnceFunc(bk.mu.Unlock)
+	start := time.Now()
+	answered, finished := make(chan *httptest.ResponseRecorder, 1), make(chan struct{})
+	go func() {
+		defer close(finished)
+		answered <- post(url.Values{"url": {server.URL + "/feed"}, "newfolder": {strings.Repeat("N", maxName+20)}})
+	}()
+	// Whatever comes, a failure too: the held answer and the backup are let go and the POST has ended, before addWait
+	// is put back and the server closes (the last deferred runs first), so nothing is left waiting on them.
+	defer func() {
+		freed()
+		unblock()
+		<-finished
+	}()
+	var rec *httptest.ResponseRecorder
+	select {
+	case rec = <-answered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Add feed didn't answer while its backup, or its first check, was held up")
+	}
+	unblock()
+	if rec.Code != http.StatusSeeOther || !strings.HasSuffix(rec.Header().Get("Location"), "?msg=adding") ||
+		time.Since(start) > 5*time.Second {
+		t.Fatalf("Add feed with a slow first check: %d %q after %v", rec.Code, rec.Header().Get("Location"),
+			time.Since(start))
+	}
+	fs, err := st.feedList(0)
+	if err != nil || len(fs) != 1 || utf8.RuneCountInString(fs[0].Title) != maxName || len(fs[0].Folder) != maxName {
+		t.Fatalf("the feed added: %v, %+v", err, fs)
+	}
+	added := rec.Header().Get("Location")
+	if !strings.Contains(page(added), "Its first check is still under way") {
+		t.Error("the feed's page doesn't say its first check is still under way")
+	}
+	freed() // the check goes on, and ends
+	m := f.feedLock(fs[0].ID)
+	m.Lock()
+	m.Unlock()
+	if fd, err := st.getFeed(fs[0].ID); err != nil || fd.LastOK == 0 {
+		t.Errorf("the first check wasn't seen through: %+v, %v", fd, err)
+	}
+	if p := page(added); strings.Contains(p, "still under way") || !strings.Contains(p, "Feed added.") {
+		t.Error("the same address, once the check has ended, doesn't say Feed added.")
+	}
+	bk.wait()
+	if names, err := bk.list(); err != nil || len(names) == 0 {
+		t.Errorf("the backup after Add feed: %v, %v", names, err)
+	}
+	rec = post(url.Values{"url": {"https://example.com/" + strings.Repeat("x", maxAddr)}})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "That address is too long.") {
+		t.Errorf("an address too long: %d", rec.Code)
+	}
+}
+
+// TestTotalsRead: Settings' Feeds card counts the read articles of the unread ones' window, the last 24 hours: one
+// read there counts, an older one doesn't, and reading another moves it from unread to read.
+func TestTotalsRead(t *testing.T) {
+	st := newTestStore(t)
+	id := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	now := time.Now().Unix()
+	var items []newItem
+	for k, age := range []int64{600, 1200, 1800, 48 * 3600, 72 * 3600} { // three in the window, two before it
+		link := fmt.Sprintf("https://example.com/%d", k)
+		items = append(items, newItem{GUID: link, Title: fmt.Sprintf("Article %d", k), Link: link, Published: now - age})
+	}
+	if _, err := st.addItems(id, items); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.moveUnreadWindow(now - int64(unreadWindow/time.Second)); err != nil { // as a pass sets it
+		t.Fatal(err)
+	}
+	read := func(title string) {
+		t.Helper()
+		var item int64
+		if err := st.db.QueryRow(`SELECT id FROM items WHERE title = ?`, title).Scan(&item); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.markRead(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newWeb(st, nil, nil).routes()
+	card := func() string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings", nil))
+		return rec.Body.String()
+	}
+	if page := card(); !strings.Contains(page, "1 feed · 3 unread · 0 read</span>") {
+		t.Errorf("nothing read yet: %s", regexp.MustCompile(`\d+ feeds? · [^<]*`).FindString(page))
+	}
+	read("Article 0") // in the window
+	read("Article 3") // before it: neither counted as unread, nor as read
+	if tot, err := st.feedTotals(); err != nil || tot.Unread != 2 || tot.Read != 1 {
+		t.Errorf("totals %+v, %v; want 2 unread and 1 read", tot, err)
+	}
+	if page := card(); !strings.Contains(page, "1 feed · 2 unread · 1 read</span>") {
+		t.Errorf("one read in the window: %s", regexp.MustCompile(`\d+ feeds? · [^<]*`).FindString(page))
 	}
 }

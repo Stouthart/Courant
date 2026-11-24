@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -31,7 +32,7 @@ const (
 	maxBackoff   = 24 * time.Hour   // a failing feed at least this often
 	keepFor      = 30 * 24 * time.Hour
 	unreadWindow = 24 * time.Hour // an unread item counts this long after it was published (moveUnreadWindow)
-	workers      = 4
+	workers      = 8              // feeds checked at once, at most; one at a time per site (pass)
 	maxBody      = 16 << 20
 	userAgent    = "Mozilla/5.0 (compatible; Courant/" + version + ")"
 	accept       = "application/rss+xml, application/atom+xml, application/feed+json, " +
@@ -48,20 +49,33 @@ type fetcher struct {
 	done      chan struct{}
 	waiting   sync.Mutex
 	pending   map[int64]*refreshRun // a Refresh's pass still waiting for its turn, by folder (0: all): one to join
+	failing   *refreshRun           // Check failing feeds' pass, from the press until it has run: one to join
+	quietMu   sync.Mutex
+	quiet     map[int64]quietFeed // the feeds whose check had no answer since a site last replied
+	again     map[int64]int64     // the feeds of an outage that ended, to make due again, with their next check
 }
 
-// refreshRun is a Refresh's pass: done closes when it has run, err is marking its feeds due, set before.
+// refreshRun is a pass someone asked for (Refresh, Check failing feeds): done closes when it has run, err is marking
+// its feeds due, set before.
 type refreshRun struct {
 	done chan struct{}
 	err  error
+}
+
+// quietFeed is a feed without an answer: its site, and the next check that check gave it.
+type quietFeed struct {
+	host string
+	next int64
 }
 
 func newFetcher(ctx context.Context, st *store) *fetcher {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil // a proxy would be the only address publicOnly sees, not the feed's
 	tr.MaxIdleConnsPerHost = 2
+	tr.MaxResponseHeaderBytes = 256 << 10 // a site's headers are a few kB: not the megabytes Go would take
 	tr.DialContext = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: publicOnly}).DialContext
-	return &fetcher{ctx: ctx, st: st, tr: tr, done: make(chan struct{})}
+	return &fetcher{ctx: ctx, st: st, tr: tr, done: make(chan struct{}), quiet: map[int64]quietFeed{},
+		again: map[int64]int64{}}
 }
 
 // feedLock is the lock a check of one feed holds.
@@ -84,11 +98,56 @@ func (f *fetcher) checkNow(id int64) error {
 	return nil
 }
 
-// errLocal refuses a connection to the router itself or the home network, so an address pasted in Add feed, or a
-// feed's redirect, can't make Courant reach the LAN's devices and admin pages.
+// redirect follows a redirect as a feed's check and a page Courant reads (discover.go) do: nine at most (ten requests,
+// Go's own limit), and none hands on the address before it (Referer), which can carry a feed's key. The image cache
+// has its own (images.go).
+func redirect(r *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	r.Header.Del("Referer")
+	return nil
+}
+
+// errLocal refuses a connection to the router itself (its own internet address too) or the home network, so an
+// address pasted in Add feed, or a feed's redirect, can't make Courant reach the LAN's devices and admin pages.
 var errLocal = errors.New("a local network address")
 
-var sharedSpace = netip.MustParsePrefix("100.64.0.0/10") // carrier-grade NAT, as private as 10/8
+// notPublic are the addresses that aren't the internet's though they're neither private nor link-local: reserved
+// ones, and those that carry another address inside, a home one too (6to4).
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // this network
+	netip.MustParsePrefix("100.64.0.0/10"),   // carrier-grade NAT, as private as 10/8
+	netip.MustParsePrefix("192.0.0.0/24"),    // protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation
+	netip.MustParsePrefix("192.88.99.0/24"),  // 6to4 relays
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved
+	netip.MustParsePrefix("2001::/23"),       // protocol assignments
+	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("2002::/16"),       // 6to4, which can carry a home address
+	netip.MustParsePrefix("3fff::/20"),       // documentation
+}
+
+// internetIPv6 are the internet's IPv6 addresses: NAT64's (64:ff9b::), which can carry a home address too, aren't.
+var internetIPv6 = netip.MustParsePrefix("2000::/3")
+
+// public: ip is an address on the internet: a global one, not private, not one of notPublic, as UPnP Deck checks a
+// radio station's.
+func public(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Is6() && !internetIPv6.Contains(ip) {
+		return false
+	}
+	for _, p := range notPublic {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
 
 // publicOnly checks each address the fetcher dials, after DNS, so a name that resolves to the LAN is caught too.
 func publicOnly(_, address string, _ syscall.RawConn) error {
@@ -100,12 +159,26 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return err
 	}
-	ip = ip.Unmap()
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
-		sharedSpace.Contains(ip) {
+	if ip = ip.Unmap(); !public(ip) || ownAddr(ip) {
 		return errLocal
 	}
 	return nil
+}
+
+// ownAddr: ip is an address of this machine's own, as its interfaces have them now, as the router's internet address
+// when Courant runs on it, which could reach its services or a port it forwards home; all are, while they can't be
+// read.
+func ownAddr(ip netip.Addr) bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return true
+	}
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Unmap() == ip {
+			return true
+		}
+	}
+	return false
 }
 
 // statusError is an HTTP answer other than 200 or 304. Its text, such as "HTTP 404 Not Found", is what the feeds
@@ -194,18 +267,24 @@ func (f *fetcher) refresh(folder int64, wait time.Duration) error {
 			delete(f.pending, folder)
 			f.waiting.Unlock()
 			if run.err = f.st.refreshFolder(folder); run.err == nil {
-				f.passLocked(true, folder)
+				f.passLocked(true, folder, false)
 			}
 			f.mu.Unlock()
 			close(run.done)
 		}()
 	}
 	f.waiting.Unlock()
+	_, err := run.wait(wait)
+	return err
+}
+
+// wait waits up to d for run's pass: whether it ended, and its error.
+func (run *refreshRun) wait(d time.Duration) (bool, error) {
 	select {
 	case <-run.done:
-		return run.err
-	case <-time.After(wait):
-		return nil
+		return true, run.err
+	case <-time.After(d):
+		return false, nil
 	}
 }
 
@@ -214,17 +293,18 @@ func (f *fetcher) refresh(folder int64, wait time.Duration) error {
 func (f *fetcher) pass(manual bool, folder int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.passLocked(manual, folder)
+	f.passLocked(manual, folder, false)
 }
 
-// passLocked is pass, its lock held.
-func (f *fetcher) passLocked(manual bool, folder int64) {
+// passLocked is pass, its lock held; failing narrows it to the failing feeds (Check failing feeds), so a working feed
+// that happens to be due doesn't keep that waiting.
+func (f *fetcher) passLocked(manual bool, folder int64, failing bool) {
 	if f.ctx.Err() != nil {
 		return
 	}
 	now := time.Now()
 	f.moveUnreadWindow(now)
-	due, err := f.st.dueFeeds(now.Unix(), folder)
+	due, err := f.st.dueFeeds(now.Unix(), folder, failing)
 	if err != nil {
 		log.Print(err)
 		return
@@ -299,7 +379,12 @@ func (f *fetcher) check(fd feed, manual bool) (int, error) {
 		return 0, f.ctx.Err()
 	}
 	start := time.Now()
-	n, hint, ttl, err := f.update(&fd, start)
+	var replied atomic.Bool // its site replied, as it did: Courant's internet works (replied, heard)
+	ctx := httptrace.WithClientTrace(f.ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() {
+		replied.Store(true)
+		f.replied(fd.ID)
+	}})
+	n, hint, ttl, err := f.update(ctx, &fd, start)
 	if f.ctx.Err() != nil {
 		return 0, f.ctx.Err() // shutting down: leave the schedule as it was
 	}
@@ -307,7 +392,7 @@ func (f *fetcher) check(fd feed, manual bool) (int, error) {
 	var wait, limit time.Duration
 	if err != nil {
 		fd.Errors++
-		fd.LastError = err.Error()
+		fd.LastError = clip(err.Error(), maxError)
 		wait, limit = ival<<min(fd.Errors, 10), maxBackoff
 	} else {
 		if n > 0 {
@@ -322,16 +407,124 @@ func (f *fetcher) check(fd feed, manual bool) (int, error) {
 	}
 	wait += time.Duration(rand.Float64() * 0.1 * float64(wait)) // up to 10 % more, so feeds don't move in lockstep
 	wait = min(max(wait, hint), limit)
-	if err := f.st.saveFeed(fd, time.Now().Add(wait).Unix()); err != nil {
+	next := time.Now().Add(wait).Unix()
+	if err := f.st.saveFeed(fd, next); err != nil {
 		log.Print(err)
 	}
+	f.heard(fd, next, replied.Load(), err)
 	return n, err
+}
+
+// offlineHosts: this many different sites in a row without an answer, and none with one in between, is Courant's own
+// internet down, not the sites.
+const offlineHosts = 3
+
+// replied notes a reply from feed id's site as it comes, whatever comes of it (an error, a body cut short): Courant's
+// internet works. It ends the run of feeds noted without an answer before it (heard), and when that run had
+// offlineHosts sites or more, Courant was offline: those feeds are due again, checked at the next pass rather than
+// after the backoff their failure gave them, but for the one that replied, whose check gives its own. A reply comes
+// on its connection's goroutine, so this only notes them; the next check to end makes them due. One site that's down,
+// or two, keep their backoff.
+func (f *fetcher) replied(id int64) {
+	f.quietMu.Lock()
+	defer f.quietMu.Unlock()
+	hosts := map[string]bool{}
+	for _, q := range f.quiet {
+		hosts[q.host] = true
+	}
+	if len(hosts) >= offlineHosts {
+		for qid, q := range f.quiet {
+			if qid != id {
+				f.again[qid] = q.next
+			}
+		}
+	}
+	clear(f.quiet)
+}
+
+// heard notes how a check went, next the next check it gave the feed: without a reply from its site (replied) and
+// without an answer at all (noAnswer), its feed joins the run; any other check, as one of a local address (errLocal),
+// neither adds nor ends. Then it makes the feeds of an ended outage due again, each while it keeps the next check it
+// was noted with, so one checked since keeps that check's (a newer check's Retry-After, say).
+func (f *fetcher) heard(fd feed, next int64, replied bool, err error) {
+	f.quietMu.Lock()
+	if !replied && err != nil && noAnswer(err) {
+		f.quiet[fd.ID] = quietFeed{hostOf(fd.URL), next}
+	}
+	again := f.again
+	if len(again) > 0 {
+		f.again = map[int64]int64{}
+	}
+	f.quietMu.Unlock()
+	if len(again) == 0 {
+		return
+	}
+	n, err := f.st.dueAgain(again)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	log.Printf("online again: the %d feeds that had no answer meanwhile are checked again", n)
+}
+
+// noAnswer: a check had no answer at all, as while Courant's internet is down: no name lookup (but a name the
+// lookup says doesn't exist), no connection, no reply in time. A refused address (errLocal), or any reply, even an
+// error, is an answer.
+func noAnswer(err error) bool {
+	if errors.Is(err, errLocal) {
+		return false
+	}
+	if de, ok := errors.AsType[*net.DNSError](err); ok {
+		return !de.IsNotFound
+	}
+	if oe, ok := errors.AsType[*net.OpError](err); ok {
+		return oe.Op == "dial" || oe.Timeout()
+	}
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}
+
+// recheckFailing makes the failing feeds due, once the pass before it is done, and checks them, as refresh does the
+// working ones (Settings › Check failing feeds, as after an outage too short for heard to notice). Presses until its
+// pass has run share it, as its feeds are all due by then: a press after it starts another.
+func (f *fetcher) recheckFailing() *refreshRun {
+	f.waiting.Lock()
+	defer f.waiting.Unlock()
+	if f.failing != nil {
+		return f.failing
+	}
+	run := &refreshRun{done: make(chan struct{})}
+	f.failing = run
+	go func() {
+		f.mu.Lock()
+		if run.err = f.st.dueFailing(); run.err == nil {
+			f.passLocked(true, 0, true)
+		}
+		f.mu.Unlock()
+		f.waiting.Lock()
+		f.failing = nil
+		f.waiting.Unlock()
+		close(run.done)
+	}()
+	return run
+}
+
+// checkingFailing: Check failing feeds' pass waits for its turn or runs; never without a fetcher (a test's web).
+func (f *fetcher) checkingFailing() bool {
+	if f == nil {
+		return false
+	}
+	f.waiting.Lock()
+	defer f.waiting.Unlock()
+	return f.failing != nil
 }
 
 // update fetches one feed and stores its new items. It returns how many were new, the server's hint for the
 // earliest next check, and the feed's RSS <ttl> when its content changed (else 0).
-func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, time.Duration, error) {
-	req, err := http.NewRequestWithContext(f.ctx, http.MethodGet, fd.URL, nil)
+func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, time.Duration, time.Duration, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fd.URL, nil)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -349,13 +542,10 @@ func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, time.Dura
 		Transport: f.tr,
 		Timeout:   30 * time.Second,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("too many redirects")
-			}
 			if c := r.Response.StatusCode; c != http.StatusMovedPermanently && c != http.StatusPermanentRedirect {
 				permanent = false
 			}
-			return nil
+			return redirect(r, via)
 		},
 	}
 	resp, err := client.Do(req)
@@ -369,7 +559,7 @@ func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, time.Dura
 	case http.StatusOK:
 	case http.StatusNotModified:
 		if permanent {
-			fd.URL = resp.Request.URL.String()
+			fd.URL = cmp.Or(resolve(nil, resp.Request.URL.String()), fd.URL)
 		}
 		return 0, hint, 0, nil
 	default:
@@ -400,11 +590,20 @@ func (f *fetcher) update(fd *feed, now time.Time) (int, time.Duration, time.Dura
 		ttl = ttlHint(body)
 	}
 	// Only a body that parsed updates these, so a broken feed isn't later mistaken for an unchanged one.
-	if permanent {
-		fd.URL = resp.Request.URL.String()
+	if permanent { // where it moved to, unless that's longer than an address may be (maxAddr)
+		fd.URL = cmp.Or(resolve(nil, resp.Request.URL.String()), fd.URL)
 	}
-	fd.ETag, fd.Modified = resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
+	fd.ETag, fd.Modified = validator(resp.Header.Get("ETag")), validator(resp.Header.Get("Last-Modified"))
 	return n, hint, ttl, nil
+}
+
+// validator is an ETag or a Last-Modified as kept, to send back at the next check: none for one longer than any real
+// one, which would be stored and sent with every check.
+func validator(v string) string {
+	if len(v) > 1024 {
+		return ""
+	}
+	return v
 }
 
 // serverHint reads how long the server asks to be left alone: Retry-After or Cache-Control max-age.

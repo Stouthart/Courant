@@ -56,7 +56,7 @@ func TestFolders(t *testing.T) {
 		t.Errorf("renaming to a taken name, case aside: %v, want a UNIQUE error", err)
 	}
 	if err := st.renameFolder(tech.Int64, "TECH"); err != nil {
-		t.Errorf("recapitalising a folder's own name: %v", err)
+		t.Errorf("recapitalizing a folder's own name: %v", err)
 	}
 
 	mustFeed(t, st, tech, "https://example.com/feed")
@@ -184,6 +184,21 @@ func TestUpdateFeed(t *testing.T) {
 	other := mustFeed(t, st, sql.NullInt64{}, "https://example.com/other")
 	if err := st.updateFeed(other, "X", "https://example.com/new", sql.NullInt64{}); !isUnique(err) {
 		t.Errorf("two feeds with one address: %v, want a UNIQUE error", err)
+	}
+}
+
+// TestOPMLWhole: an OPML file with more after </opml> (a second document, the start of one, text, a second <?xml?>)
+// is refused whole, not one of its feeds added; white space, comments and other processing instructions are fine.
+func TestOPMLWhole(t *testing.T) {
+	st := newTestStore(t)
+	const doc = `<?xml version="1.0"?><opml version="2.0"><body><outline text="A" xmlUrl="https://example.com/feed"/></body></opml>`
+	for _, more := range []string{`<opml/>`, `<opml`, `text`, `<?xml version="1.0"?>`} {
+		if n, err := readOPML(st, strings.NewReader(doc+more)); n != 0 || err == nil {
+			t.Errorf("with %q after it: %d added, %v; want none, and an error", more, n, err)
+		}
+	}
+	if n, err := readOPML(st, strings.NewReader(doc+"\n<!-- exported -->\n<?app keep?>\n")); n != 1 || err != nil {
+		t.Errorf("with white space and a comment after it: %d added, %v; want its one feed, the first time", n, err)
 	}
 }
 
@@ -340,9 +355,9 @@ func TestMigrateInAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := strings.Replace(schema, "UNIQUE,\n  in_all INTEGER NOT NULL DEFAULT 1 -- 0: its articles are left out of All", "UNIQUE", 1)
-	before = strings.Replace(before, favouriteLine, "", 1)
-	if strings.Contains(before, "in_all") || strings.Contains(before, "favourite_at") {
-		t.Fatal("the schema's in_all or favourite_at line changed; update this test")
+	before = strings.Replace(before, favoriteLine, "", 1)
+	if strings.Contains(before, "in_all") || strings.Contains(before, "favorite_at") {
+		t.Fatal("the schema's in_all or favorite_at line changed; update this test")
 	}
 	if _, err := old.Exec(before + `INSERT INTO folders (name) VALUES ('Music');
 		INSERT INTO feeds (folder_id, title, url) VALUES (1, 'Synthtopia', 'https://example.com/feed')`); err != nil {
@@ -357,25 +372,25 @@ func TestMigrateInAll(t *testing.T) {
 	if fs, err := st.folderList(); err != nil || len(fs) != 1 || !fs[0].InAll {
 		t.Errorf("after the upgrade: %+v, %v", fs, err)
 	}
-	if _, err := st.articles(scope{favourites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil {
-		t.Errorf("after the upgrade, items have no favourite_at: %v", err)
+	if _, err := st.articles(scope{favorites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil {
+		t.Errorf("after the upgrade, items have no favorite_at: %v", err)
 	}
 }
 
-// favouriteLine is the schema's favourite_at column, which the upgrade tests take out or put back as saved_at.
-const favouriteLine = "  favourite_at INTEGER NOT NULL DEFAULT 0, -- unix time it was made a favourite; 0 for not\n"
+// favoriteLine is the schema's favorite_at column, which the upgrade tests take out or put back as saved_at.
+const favoriteLine = "  favorite_at INTEGER NOT NULL DEFAULT 0, -- unix time it was made a favorite; 0 for not\n"
 
-// TestMigrateFavourites opens a database from when the favourites were called Read later: saved_at becomes
-// favourite_at with what it held, and its index items_saved becomes items_favourite.
-func TestMigrateFavourites(t *testing.T) {
+// TestMigrateFavorites opens a database from when the favorites were called Read later: saved_at becomes
+// favorite_at with what it held, and its index items_saved becomes items_favorite.
+func TestMigrateFavorites(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 	old, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := strings.Replace(schema, favouriteLine, "  saved_at     INTEGER NOT NULL DEFAULT 0,\n", 1)
+	before := strings.Replace(schema, favoriteLine, "  saved_at     INTEGER NOT NULL DEFAULT 0,\n", 1)
 	if !strings.Contains(before, "saved_at") {
-		t.Fatal("the schema's favourite_at line changed; update this test")
+		t.Fatal("the schema's favorite_at line changed; update this test")
 	}
 	if _, err := old.Exec(before + `CREATE INDEX items_saved ON items (saved_at) WHERE saved_at > 0;
 		INSERT INTO feeds (title, url) VALUES ('Synthtopia', 'https://example.com/feed');
@@ -392,21 +407,83 @@ func TestMigrateFavourites(t *testing.T) {
 	defer st.close()
 	var cols, idx string
 	if err := st.db.QueryRow(`SELECT
-		(SELECT group_concat(name) FROM pragma_table_info('items') WHERE name IN ('saved_at', 'favourite_at')),
-		(SELECT group_concat(name) FROM sqlite_master WHERE name IN ('items_saved', 'items_favourite'))`).
+		(SELECT group_concat(name) FROM pragma_table_info('items') WHERE name IN ('saved_at', 'favorite_at')),
+		(SELECT group_concat(name) FROM sqlite_master WHERE name IN ('items_saved', 'items_favorite'))`).
 		Scan(&cols, &idx); err != nil {
 		t.Fatal(err)
 	}
-	if cols != "favourite_at" || idx != "items_favourite" {
-		t.Errorf("after the upgrade: columns %q, indexes %q; want favourite_at, items_favourite", cols, idx)
+	if cols != "favorite_at" || idx != "items_favorite" {
+		t.Errorf("after the upgrade: columns %q, indexes %q; want favorite_at, items_favorite", cols, idx)
 	}
 	var at int64
-	if err := st.db.QueryRow(`SELECT favourite_at FROM items WHERE guid = 'a'`).Scan(&at); err != nil || at != 123 {
+	if err := st.db.QueryRow(`SELECT favorite_at FROM items WHERE guid = 'a'`).Scan(&at); err != nil || at != 123 {
 		t.Errorf("the saved article's time: %d, %v; want 123", at, err)
 	}
-	if cards, err := st.articles(scope{favourites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil ||
-		len(cards) != 1 || cards[0].Title != "Kept" || !cards[0].Favourite {
-		t.Errorf("the favourites after the upgrade: %+v, %v; want Kept", cards, err)
+	if cards, err := st.articles(scope{favorites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil ||
+		len(cards) != 1 || cards[0].Title != "Kept" || !cards[0].Favorite {
+		t.Errorf("the favorites after the upgrade: %+v, %v; want Kept", cards, err)
+	}
+}
+
+// TestMigrateBritishFavorites opens a database from before the US spelling: favourite_at becomes favorite_at with
+// what it held, and items_favourite items_favorite. One with both columns, as an older Courant started on an upgraded
+// database leaves it, keeps favorite_at's and the favorites made in favourite_at meanwhile.
+func TestMigrateBritishFavorites(t *testing.T) {
+	british := "  favourite_at INTEGER NOT NULL DEFAULT 0,\n"
+	for name, c := range map[string]struct {
+		column, setup string // the items table's favorite column, and what the older Courant added
+		want          map[string]int64
+	}{
+		"renamed": {british, `CREATE INDEX items_favourite ON items (favourite_at) WHERE favourite_at > 0;
+			INSERT INTO items (feed_id, guid, title, link, summary, image, published, favourite_at)
+			VALUES (1, 'a', 'Kept', 'https://example.com/a', '', '', 1000, 123),
+			       (1, 'b', 'Not', 'https://example.com/b', '', '', 2000, 0)`,
+			map[string]int64{"a": 123, "b": 0}},
+		"both": {favoriteLine, `ALTER TABLE items ADD COLUMN favourite_at INTEGER NOT NULL DEFAULT 0;
+			CREATE INDEX items_favourite ON items (favourite_at) WHERE favourite_at > 0;
+			INSERT INTO items (feed_id, guid, title, link, summary, image, published, favorite_at, favourite_at)
+			VALUES (1, 'a', 'Kept', 'https://example.com/a', '', '', 1000, 123, 0),
+			       (1, 'b', 'Since', 'https://example.com/b', '', '', 2000, 0, 456),
+			       (1, 'c', 'Not', 'https://example.com/c', '', '', 3000, 0, 0)`,
+			map[string]int64{"a": 123, "b": 456, "c": 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "old.db")
+			old, err := sql.Open("sqlite", "file:"+path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := strings.Replace(schema, favoriteLine, c.column, 1)
+			if !strings.Contains(before, c.column) {
+				t.Fatal("the schema's favorite_at line changed; update this test")
+			}
+			if _, err := old.Exec(before + `INSERT INTO feeds (title, url) VALUES ('Synthtopia', 'https://example.com/feed');` +
+				c.setup); err != nil {
+				t.Fatal(err)
+			}
+			old.Close()
+			st, err := openStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.close()
+			var cols, idx string
+			if err := st.db.QueryRow(`SELECT
+				(SELECT group_concat(name) FROM pragma_table_info('items') WHERE name LIKE 'favo%'),
+				(SELECT group_concat(name) FROM sqlite_master WHERE name LIKE 'items_favo%')`).Scan(&cols, &idx); err != nil {
+				t.Fatal(err)
+			}
+			if cols != "favorite_at" || idx != "items_favorite" {
+				t.Errorf("after the upgrade: columns %q, indexes %q; want favorite_at, items_favorite", cols, idx)
+			}
+			for guid, want := range c.want {
+				var at int64
+				if err := st.db.QueryRow(`SELECT favorite_at FROM items WHERE guid = ?`, guid).Scan(&at); err != nil ||
+					at != want {
+					t.Errorf("%s's favorite_at: %d, %v; want %d", guid, at, err, want)
+				}
+			}
+		})
 	}
 }
 
@@ -490,7 +567,7 @@ func TestMigrateDuplicates(t *testing.T) {
 	}
 	for i, guid := range []string{"a#1", "a#2", "a#3"} {
 		if _, err := st.db.Exec(`INSERT INTO items (feed_id, guid, title, link, summary, image, published, read,
-			favourite_at) VALUES (?, ?, 'T', 'https://example.com/a', '', '', 1000, ?, ?)`, fid, guid, i == 1, i*100); err != nil {
+			favorite_at) VALUES (?, ?, 'T', 'https://example.com/a', '', '', 1000, ?, ?)`, fid, guid, i == 1, i*100); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -505,16 +582,16 @@ func TestMigrateDuplicates(t *testing.T) {
 		n != 1 || read != 1 || guid != "a#1" {
 		t.Errorf("after opening: %d items, read %d, guid %s, %v; want 1, 1, a#1", n, read, guid, err)
 	}
-	// The copy that stays (a#1) keeps the favourite one of the others was (a#3 at 200), so the 30 days pass it by.
+	// The copy that stays (a#1) keeps the favorite one of the others was (a#3 at 200), so the 30 days pass it by.
 	var at int64
-	if err := st.db.QueryRow(`SELECT favourite_at FROM items`).Scan(&at); err != nil || at != 200 {
-		t.Errorf("the favourite of a copy that went: %d, %v; want 200", at, err)
+	if err := st.db.QueryRow(`SELECT favorite_at FROM items`).Scan(&at); err != nil || at != 200 {
+		t.Errorf("the favorite of a copy that went: %d, %v; want 200", at, err)
 	}
 	if err := st.prune(2000); err != nil {
 		t.Fatal(err)
 	}
-	if cards, err := st.articles(scope{favourites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil || len(cards) != 1 {
-		t.Errorf("after pruning, the favourites are %+v, %v; want the one", cards, err)
+	if cards, err := st.articles(scope{favorites: true}, math.MaxInt64, math.MaxInt64, 10); err != nil || len(cards) != 1 {
+		t.Errorf("after pruning, the favorites are %+v, %v; want the one", cards, err)
 	}
 }
 
@@ -534,7 +611,7 @@ func pageCounts(t *testing.T, st *store, sc scope) (all, unread int) {
 // TestScopes checks every kind of page against plain SQL over the same items: the feeds' own counts, the counts
 // summed from them, the chips, the articles in their order, and where a page sits; first as the items arrive, then
 // after each kind of change. News is left out of All; one feed has no folder; some articles are read, some
-// favourites, one is both.
+// favorites, one is both.
 func TestScopes(t *testing.T) {
 	st := newTestStore(t)
 	music, news := mustFolder(t, st, "Music"), mustFolder(t, st, "News")
@@ -555,7 +632,7 @@ func TestScopes(t *testing.T) {
 	for k, fid := range []int64{m1, m1, m1, m2, n1, n1, loose, m2, n1, m1, loose, m1, gone, gone} {
 		add(k, fid, k%3 == 0, "first")
 	}
-	if _, err := st.db.Exec(`UPDATE items SET favourite_at = 1 WHERE id % 4 = 1`); err != nil {
+	if _, err := st.db.Exec(`UPDATE items SET favorite_at = 1 WHERE id % 4 = 1`); err != nil {
 		t.Fatal(err)
 	}
 	inAll := `(SELECT COALESCE(fe.folder_id, 0) <> ? FROM feeds fe WHERE fe.id = feed_id)`
@@ -573,7 +650,7 @@ func TestScopes(t *testing.T) {
 		{"News", scope{folder: news.Int64}, `feed_id IN (?, ?)`, []any{n1, gone}},
 		{"a feed", scope{folder: music.Int64, feed: m2}, `feed_id = ?`, []any{m2}},
 		{"no folder", scope{feed: loose}, `feed_id = ?`, []any{loose}},
-		{"Favourites", scope{favourites: true}, `favourite_at > 0`, nil},
+		{"Favorites", scope{favorites: true}, `favorite_at > 0`, nil},
 		// A device that hides read articles: the same pages with the read ones left out.
 		{"All unread", scope{unread: true}, inAll + ` AND read = 0`, []any{news.Int64}},
 		{"Music unread", scope{folder: music.Int64, unread: true}, `feed_id IN (?, ?) AND read = 0`, []any{m1, m2}},
@@ -687,7 +764,7 @@ func TestScopes(t *testing.T) {
 }
 
 // TestQueryPlans checks that each kind of page reads the index it was written for, as SQLite would otherwise walk
-// every article for a small feed, a small folder or the favourites, and count them all from the table.
+// every article for a small feed, a small folder or the favorites, and count them all from the table.
 func TestQueryPlans(t *testing.T) {
 	st := newTestStore(t)
 	plan := func(q string, args ...any) string {
@@ -716,7 +793,7 @@ func TestQueryPlans(t *testing.T) {
 		{"All", scope{}, "INDEX items_newest"},
 		{"a folder", scope{folder: 1}, "INDEX items_feed_newest (feed_id=? AND published<?)"},
 		{"a feed", scope{feed: 1}, "INDEX items_feed_newest (feed_id=? AND published<?)"},
-		{"Favourites", scope{favourites: true}, "INDEX items_favourite"},
+		{"Favorites", scope{favorites: true}, "INDEX items_favorite"},
 		{"a search", scope{search: `"synth"*`}, "SCAN items_fts VIRTUAL TABLE INDEX"},
 		{"a search with many finds", scope{search: `"synth"*`, walk: true}, "INDEX items_newest"},
 		{"All, unread only", scope{unread: true}, "INDEX items_unread_newest"},
@@ -802,7 +879,7 @@ func TestMigrateCounts(t *testing.T) {
 }
 
 // TestItemIDsNeverReused checks that an item's id isn't handed out again once the item is gone, in a new database
-// and in one from before AUTOINCREMENT, which the upgrade rebuilds with its ids, favourites and counts. A Mark read
+// and in one from before AUTOINCREMENT, which the upgrade rebuilds with its ids, favorites and counts. A Mark read
 // watermark from before must leave the new item unread, and an old card's id must find nothing.
 func TestItemIDsNeverReused(t *testing.T) {
 	for _, old := range []bool{false, true} {
@@ -818,7 +895,7 @@ func TestItemIDsNeverReused(t *testing.T) {
 			}
 			_, err = db.Exec(before + `INSERT INTO folders (name) VALUES ('News');
 				INSERT INTO feeds (folder_id, title, url) VALUES (1, 'Feed', 'https://example.com/feed');
-				INSERT INTO items (id, feed_id, guid, title, link, summary, image, published, favourite_at)
+				INSERT INTO items (id, feed_id, guid, title, link, summary, image, published, favorite_at)
 				VALUES (1, 1, 'kept', 'Kept', 'https://example.com/kept', '', '', 1, 123),
 				       (9, 1, 'old', 'Old', 'https://example.com/old', '', '', 1, 0)`)
 			db.Close()
@@ -836,7 +913,7 @@ func TestItemIDsNeverReused(t *testing.T) {
 			if all, unread := pageCounts(t, st, scope{}); all != 2 || unread != 2 {
 				t.Fatalf("after opening: %d, %d unread; want 2, 2", all, unread)
 			}
-			if err := st.prune(2); err != nil { // the highest id, 9, goes; the favourite stays
+			if err := st.prune(2); err != nil { // the highest id, 9, goes; the favorite stays
 				t.Fatal(err)
 			}
 			if _, err := st.addItems(1, []newItem{{GUID: "new", Link: "https://example.com/new", Published: 3}}); err != nil {
@@ -850,8 +927,8 @@ func TestItemIDsNeverReused(t *testing.T) {
 			if err := st.db.QueryRow(`SELECT id, read FROM items WHERE guid = 'new'`).Scan(&id, &read); err != nil || id <= 9 || read {
 				t.Errorf("the new item: id %d, read %v, %v; want an id above 9, unread", id, read, err)
 			}
-			if err := st.db.QueryRow(`SELECT favourite_at FROM items WHERE id = 1`).Scan(&at); err != nil || at != 123 {
-				t.Errorf("the favourite: %d, %v; want 123", at, err)
+			if err := st.db.QueryRow(`SELECT favorite_at FROM items WHERE id = 1`).Scan(&at); err != nil || at != 123 {
+				t.Errorf("the favorite: %d, %v; want 123", at, err)
 			}
 			if _, err := st.markRead(9); err != sql.ErrNoRows {
 				t.Errorf("an old card's id found an item: %v", err)
@@ -865,7 +942,7 @@ func TestItemIDsNeverReused(t *testing.T) {
 
 // TestSubscriptionIDsNeverReused checks that a feed's or a folder's id isn't handed out again once it's gone, in a
 // new database, one from before AUTOINCREMENT and one with it on feeds only (whose sequence must survive), which the
-// upgrade rebuilds with every id, count, favourite and foreign key. A check or a form from before must then find
+// upgrade rebuilds with every id, count, favorite and foreign key. A check or a form from before must then find
 // nothing, not the new feed or folder; and a restart must not hand the ids out either.
 func TestSubscriptionIDsNeverReused(t *testing.T) {
 	for _, mode := range []string{"new", "old", "mixed"} {
@@ -886,7 +963,7 @@ func TestSubscriptionIDsNeverReused(t *testing.T) {
 				INSERT INTO folders (id, name, in_all) VALUES (1, 'Kept', 0), (2, 'Removed', 1);
 				INSERT INTO feeds (id, folder_id, title, url) VALUES
 					(1, 1, 'Kept', 'https://example.com/kept'), (2, 2, 'Removed', 'https://example.com/removed');
-				INSERT INTO items (id, feed_id, guid, title, link, summary, image, published, favourite_at)
+				INSERT INTO items (id, feed_id, guid, title, link, summary, image, published, favorite_at)
 					VALUES (7, 1, 'kept', 'Kept', 'https://example.com/article', '', '', 1, 123);`)
 			if err == nil && mode == "mixed" {
 				_, err = db.Exec(`UPDATE sqlite_sequence SET seq = 99 WHERE name = 'feeds'`)
@@ -938,9 +1015,9 @@ func TestSubscriptionIDsNeverReused(t *testing.T) {
 			if err := st.db.QueryRow(`PRAGMA foreign_keys`).Scan(&on); err != nil || !on {
 				t.Fatalf("foreign keys left off: %v", err)
 			}
-			cards, err := st.articles(scope{favourites: true}, math.MaxInt64, math.MaxInt64, 10)
-			if err != nil || len(cards) != 1 || cards[0].ID != 7 || !cards[0].Favourite {
-				t.Fatalf("the favourite: %+v, %v", cards, err)
+			cards, err := st.articles(scope{favorites: true}, math.MaxInt64, math.MaxInt64, 10)
+			if err != nil || len(cards) != 1 || cards[0].ID != 7 || !cards[0].Favorite {
+				t.Fatalf("the favorite: %+v, %v", cards, err)
 			}
 			if all, unread := pageCounts(t, st, scope{folder: 1}); all != 1 || unread != 1 {
 				t.Errorf("Kept counts %d, %d unread; want 1, 1", all, unread)

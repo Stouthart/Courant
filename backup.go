@@ -21,7 +21,14 @@ type backups struct {
 	st  *store
 	dir string
 	mu  sync.Mutex
+	bg  sync.WaitGroup // the backups started with later, still under way
 }
+
+// later saves a backup off its caller's path, for one that has a time to keep (Add feed): a slow drive doesn't hold
+// its answer up. wait waits for those still under way, as the end of the program does.
+func (b *backups) later() { b.bg.Go(b.save) }
+
+func (b *backups) wait() { b.bg.Wait() }
 
 // save writes a backup unless the newest one already holds the same feeds. It logs a failure rather than
 // returning it: a backup going wrong must not undo or block the change that triggered it.
@@ -57,6 +64,9 @@ func (b *backups) write() error {
 	}
 	defer os.Remove(tmp.Name())
 	_, writeErr := tmp.Write(buf.Bytes())
+	if writeErr == nil {
+		writeErr = tmp.Sync() // on the drive before it takes its name: a power cut can't leave an empty backup
+	}
 	closeErr := tmp.Close()
 	if writeErr != nil {
 		return writeErr
@@ -66,6 +76,9 @@ func (b *backups) write() error {
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(b.dir, name)); err != nil { // a backup is whole or absent, never half
 		return err
+	}
+	if err := syncDir(b.dir); err != nil { // its name on the drive too; failing that, it's there, if not yet for good
+		log.Printf("backup: %s is saved, but its folder couldn't be flushed to the drive: %v", name, err)
 	}
 	if !slices.Contains(names, name) {
 		names = append(names, name)

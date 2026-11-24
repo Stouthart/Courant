@@ -26,6 +26,7 @@ type addForm struct {
 var notes = map[string]string{
 	"added": "Feed added.", "exists": "You already follow that feed.", "saved": "Saved.", "checked": "Checked.",
 	"removed": "Feed removed.", "renamed": "Folder renamed.",
+	"adding": "Feed added. Its first check is still under way: its articles come in a moment.", // while it is (editPage)
 	"hidden": "That folder is left out of All now.", "shown": "That folder is in All again.",
 	"marked": "Folder marked as read.",
 }
@@ -68,10 +69,27 @@ func groupKey(folderID int64) string {
 	return fmt.Sprintf("folder-%d", folderID)
 }
 
+// pageHere is a feeds page's own address, for Settings to come back to (SettingsLink): its path and query, as the
+// open folder, less the one-time note (msg, n), which would show again; after a post (an error shown on the page), its
+// path alone, as the post's own address is no page.
+func pageHere(r *http.Request, path string) string {
+	if r.Method != http.MethodGet || r.URL.Path != path {
+		return path
+	}
+	q := r.URL.Query()
+	q.Del("msg")
+	q.Del("n")
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
+}
+
 // feedsPage is the Feeds page's content: one group per folder, A to Z, then the feeds without one. Handlers add a
 // note, an error or choices before rendering it.
 func (w *web) feedsPage(r *http.Request) (page, error) {
-	p := page{Title: "Feeds", Path: "/feeds", Note: note(r), Open: r.URL.Query().Get("open"), Settings: true}
+	p := page{Title: "Feeds", Path: "/feeds", Here: pageHere(r, "/feeds"), Note: note(r), Open: r.URL.Query().Get("open"),
+		Settings: true}
 	_, err := w.side(&p)
 	if err != nil {
 		return p, err
@@ -141,7 +159,7 @@ var errNoFolder = errors.New("That folder no longer exists; choose another.")
 
 // folderOf turns the form's folder fields into a folder id: a new name wins over the list's choice; 0 is none.
 func (w *web) folderOf(r *http.Request) (sql.NullInt64, error) {
-	if name := strings.TrimSpace(r.FormValue("newfolder")); name != "" {
+	if name := short(r.FormValue("newfolder"), maxName); name != "" {
 		return w.st.folderID(name)
 	}
 	id, _ := strconv.ParseInt(r.FormValue("folder"), 10, 64)
@@ -154,10 +172,16 @@ func (w *web) folderOf(r *http.Request) (sql.NullInt64, error) {
 	return sql.NullInt64{Int64: id, Valid: true}, nil
 }
 
+// addWait is how long Add feed takes at most, finding the feed and waiting for its first check: under the minute
+// after which the server ends an answer, so it always gets to say the feed was added. A test's is shorter.
+var addWait = 50 * time.Second
+
 // addFeed adds what was pasted: a feed, or the feed its page advertises. Several feeds on one page come back as
-// choices; the new feed is checked at once, so its articles are there when its page opens.
+// choices; the new feed is checked at once, so its articles are there when its page opens, or, when that check takes
+// longer than addWait leaves, come a moment later, as its page says.
 func (w *web) addFeed(rw http.ResponseWriter, r *http.Request) {
-	form := addForm{URL: strings.TrimSpace(r.FormValue("url")), NewFolder: strings.TrimSpace(r.FormValue("newfolder"))}
+	start := time.Now()
+	form := addForm{URL: strings.TrimSpace(r.FormValue("url")), NewFolder: short(r.FormValue("newfolder"), maxName)}
 	form.Folder, _ = strconv.ParseInt(r.FormValue("folder"), 10, 64)
 	again := func(msg string, choices []choice) {
 		p, err := w.feedsPage(r)
@@ -170,6 +194,10 @@ func (w *web) addFeed(rw http.ResponseWriter, r *http.Request) {
 	}
 	if form.URL == "" {
 		again("Paste a feed or site address.", nil)
+		return
+	}
+	if len(form.URL) > maxAddr {
+		again("That address is too long.", nil)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
@@ -200,12 +228,19 @@ func (w *web) addFeed(rw http.ResponseWriter, r *http.Request) {
 		http.Redirect(rw, r, fmt.Sprintf("/feeds/%d?msg=exists", id), http.StatusSeeOther)
 		return
 	}
-	w.bk.save()
-	if err := w.f.checkNow(id); err != nil {
-		w.fail(rw, err)
-		return
+	w.bk.later() // off this answer's path, which has addWait to keep: a slow drive doesn't hold it up
+	checked, msg := make(chan error, 1), "added"
+	go func() { checked <- w.f.checkNow(id) }() // seen through, whether or not this answer waits for it
+	select {
+	case err := <-checked:
+		if err != nil {
+			w.fail(rw, err)
+			return
+		}
+	case <-time.After(max(0, addWait-time.Since(start))):
+		msg = "adding"
 	}
-	http.Redirect(rw, r, fmt.Sprintf("/feeds/%d?msg=added", id), http.StatusSeeOther)
+	http.Redirect(rw, r, fmt.Sprintf("/feeds/%d?msg=%s", id, msg), http.StatusSeeOther)
 }
 
 // editPage is one feed's page: its name, folder and address to change, its status, Check now and Remove.
@@ -220,7 +255,12 @@ func (w *web) editPage(r *http.Request, id int64) (page, error) {
 	p := page{Title: fs[0].Title, Parent: "Feeds", Path: fmt.Sprintf("/feeds/%d", id), Edit: fs[0], Sel: fs[0].FolderID,
 		Note: note(r), Settings: true,
 		Back: fmt.Sprintf("/feeds?open=%s#feed-%d", groupKey(fs[0].FolderID), id)}
-	p.Up = p.Back
+	p.Up, p.Here = p.Back, pageHere(r, p.Path)
+	// Added, its first check still under way (addFeed): said only while it is. Once the feed has been checked, well
+	// or not, a reload of that address says it was added, as its status below then tells the rest.
+	if r.URL.Query().Get("msg") == "adding" && (fs[0].LastOK > 0 || fs[0].Errors > 0) {
+		p.Note = notes["added"]
+	}
 	if _, err = w.side(&p); err != nil {
 		return p, err
 	}
@@ -262,9 +302,13 @@ func (w *web) saveFeed(rw http.ResponseWriter, r *http.Request) {
 		p.Err, p.Note = msg, ""
 		w.render(rw, r, "feed", p)
 	}
-	title, addr := strings.TrimSpace(r.FormValue("title")), strings.TrimSpace(r.FormValue("url"))
+	title, addr := short(r.FormValue("title"), maxName), strings.TrimSpace(r.FormValue("url"))
 	if title == "" {
 		again("The feed needs a name.")
+		return
+	}
+	if len(addr) > maxAddr {
+		again("The feed address is too long.")
 		return
 	}
 	if addr = resolve(nil, addr); addr == "" {
@@ -314,7 +358,18 @@ func (w *web) checkFeed(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, fmt.Sprintf("/feeds/%d?msg=checked", id), http.StatusSeeOther)
 }
 
-// removeFeed deletes a feed and its articles, but only with the form's confirmation box ticked.
+// checkFailing checks every failing feed again now (Settings › Check failing feeds), as Check now does one, waiting
+// up to refreshWait as Refresh does, and goes back to Settings: its Feeds card counts what still fails, or says
+// Checking… while the check goes on.
+func (w *web) checkFailing(rw http.ResponseWriter, r *http.Request) {
+	if _, err := w.f.recheckFailing().wait(refreshWait); err != nil {
+		w.fail(rw, err)
+		return
+	}
+	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
+}
+
+// removeFeed deletes a feed and its articles, but only with the form's confirmation box checked.
 func (w *web) removeFeed(rw http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -339,7 +394,7 @@ func (w *web) removeFeed(rw http.ResponseWriter, r *http.Request) {
 
 func (w *web) renameFolder(rw http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
-	name := strings.TrimSpace(r.FormValue("name"))
+	name := short(r.FormValue("name"), maxName)
 	if !ok || name == "" {
 		http.Redirect(rw, r, "/feeds", http.StatusSeeOther)
 		return

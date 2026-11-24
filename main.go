@@ -5,6 +5,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"log"
@@ -17,7 +18,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "3.0"
+const version = "3.1"
 
 func main() {
 	addr := flag.String("addr", ":8843", "listen `address`")
@@ -26,8 +27,10 @@ func main() {
 	key := flag.String("key", "", "TLS private key `file` (PEM)")
 	opml := flag.String("import", "", "import feeds from an OPML `file`, then exit")
 	delay := flag.Duration("delay", 30*time.Second, "wait before the first refresh, so the clock can sync after a boot")
-	backupDir := flag.String("backups", "", "`folder` for dated OPML backups of the feed list (default: backups next to the database)")
-	images := flag.String("images", imageLimit, "most the image cache, in images next to the database, may take (`size`, such as 500MB); 0 for none")
+	backupDir := flag.String("backups", "",
+		"`folder` for dated OPML backups of the feed list (default: backups next to the database)")
+	images := flag.String("images", imageLimit,
+		"most the image cache, in images next to the database, may take (`size`, such as 500MB); 0 for none")
 	flag.Parse()
 	if (*cert == "") != (*key == "") { // one alone would serve plain HTTP, or fail, without saying why
 		log.Fatal("-cert and -key go together")
@@ -70,6 +73,12 @@ func main() {
 			go img.run()
 		}
 	}
+	// The logo, next to the database. Without it, the sidebar has none and Settings no Logo card.
+	if lg, err := openLogo(filepath.Dir(*dbPath)); err != nil {
+		log.Print(err)
+	} else {
+		w.logo = lg
+	}
 
 	srv := &http.Server{
 		Addr:              *addr,
@@ -88,8 +97,12 @@ func main() {
 	}()
 
 	log.Printf("courant listening on %s", *addr)
-	if *cert != "" {
-		err = srv.ListenAndServeTLS(*cert, *key)
+	if *cert != "" { // read again once it's renewed (cert.go)
+		var cs *certs
+		if cs, err = loadCerts(*cert, *key); err == nil {
+			srv.TLSConfig = &tls.Config{GetCertificate: cs.get}
+			err = srv.ListenAndServeTLS("", "")
+		}
 	} else {
 		err = srv.ListenAndServe()
 	}
@@ -102,7 +115,8 @@ func main() {
 			log.Printf("closing HTTP server: %v", err)
 		}
 	}
-	f.stop() // let a running pass finish writing before the database closes
+	f.stop()  // let a running pass finish writing before the database closes
+	bk.wait() // and a backup Add feed started
 	if w.img != nil {
 		w.img.stop()
 	}

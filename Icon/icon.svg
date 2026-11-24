@@ -1,5 +1,5 @@
 <!-- Courant's icon, in the design of LDAC Lock, Audiolyse and UPnP Cast: the 108-unit canvas of an Android adaptive
-     icon, of which a launcher shows the middle 72. The ground: a diagonal gradient in dark greys. On it, Material Icons
+     icon, of which a launcher shows the middle 72. The ground: a diagonal gradient in dark grays. On it, Material Icons
      "rss_feed" (Apache 2.0) at 2.5x, so the waves span 39 units, as LDAC Lock's headphones span 38: the waves in white,
      the dot in the dark theme's green, clear of them. Icon/render.swift draws the web app's icons from it. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">

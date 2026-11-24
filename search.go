@@ -37,7 +37,8 @@ END;
 func addSearch(db *sql.DB) error {
 	var has bool
 	if err := db.QueryRow(`SELECT COUNT(*) = 4 FROM sqlite_master
-		WHERE name IN ('items_fts', 'items_fts_insert', 'items_fts_delete', 'items_fts_update')`).Scan(&has); err != nil || has {
+		WHERE name IN ('items_fts', 'items_fts_insert', 'items_fts_delete', 'items_fts_update')`).
+		Scan(&has); err != nil || has {
 		return err
 	}
 	tx, err := db.Begin()

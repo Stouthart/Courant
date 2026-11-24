@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,12 +9,16 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/mmcdole/gofeed"
 )
 
 func TestServerHint(t *testing.T) {
@@ -164,9 +169,13 @@ func TestTTLHint(t *testing.T) {
 	}
 }
 
+// TestPublicOnly: only an address on the internet is dialed: not the home network's, the machine's own, a reserved
+// one, or one that carries a home address inside (NAT64, 6to4, IPv4-compatible).
 func TestPublicOnly(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1:80", "192.168.8.2:8843", "10.1.2.3:80", "172.16.0.1:443",
-		"[::1]:443", "[fe80::1]:80", "[fd2d:9903:d29f::1]:80", "100.100.1.1:80", "0.0.0.0:80", "[::ffff:192.168.8.1]:80"} {
+		"[::1]:443", "[fe80::1]:80", "[fd2d:9903:d29f::1]:80", "100.100.1.1:80", "0.0.0.0:80", "[::ffff:192.168.8.1]:80",
+		"[64:ff9b::c0a8:802]:80", "[2002:c0a8:802::1]:80", "[::192.168.8.2]:80", "0.1.2.3:80", "240.0.0.1:80",
+		"255.255.255.255:80", "192.0.0.8:80", "198.18.0.1:80", "[fec0::1]:80", "[2001:db8::1]:80", "224.0.0.1:80"} {
 		if err := publicOnly("tcp", addr, nil); !errors.Is(err, errLocal) {
 			t.Errorf("publicOnly(%s) = %v, want errLocal", addr, err)
 		}
@@ -297,5 +306,401 @@ func TestCheckHints(t *testing.T) {
 	}
 	if unchanged.Load() != 20 {
 		t.Fatalf("%d answers of 304, want 20", unchanged.Load())
+	}
+}
+
+// TestOwnAddr: this machine's own addresses are its own, whatever their kind, so publicOnly refuses them, as the
+// router's internet address when Courant runs on it; another's isn't.
+func TestOwnAddr(t *testing.T) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil || len(addrs) == 0 {
+		t.Skip("no interfaces to read")
+	}
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && !ownAddr(p.Addr().Unmap()) {
+			t.Errorf("%s not taken for this machine's", p.Addr())
+		}
+	}
+	if ownAddr(netip.MustParseAddr("192.0.2.77")) || ownAddr(netip.MustParseAddr("8.8.8.8")) {
+		t.Error("another's address taken for this machine's")
+	}
+}
+
+// TestFeedRedirectReferer: a feed's redirect doesn't hand on the address before it, which can carry its key.
+func TestFeedRedirectReferer(t *testing.T) {
+	st := newTestStore(t)
+	var referer atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/old" {
+			http.Redirect(rw, r, "/feed", http.StatusFound)
+			return
+		}
+		referer.Store(r.Header.Get("Referer"))
+		io.WriteString(rw, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	fd, err := st.getFeed(mustFeed(t, st, mustFolder(t, st, "News"), server.URL+"/old?key=secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.check(fd, true)
+	if r, ok := referer.Load().(string); !ok || r != "" {
+		t.Errorf("the feed after the redirect got Referer %q (asked: %v)", r, ok)
+	}
+}
+
+// TestPageRedirectReferer: a page Courant reads (Add feed's address, the feed it finds there, an article's page for its
+// image) doesn't hand on the address before a redirect, which can carry a feed's key.
+func TestPageRedirectReferer(t *testing.T) {
+	var referer atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/old" {
+			http.Redirect(rw, r, "/feed", http.StatusFound)
+			return
+		}
+		referer.Store(r.Header.Get("Referer"))
+		io.WriteString(rw, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), newTestStore(t))
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	if _, final, err := f.page(t.Context(), server.URL+"/old?key=secret", maxBody); err != nil || final.Path != "/feed" {
+		t.Fatalf("page: %v, ended at %v", err, final)
+	}
+	if r, ok := referer.Load().(string); !ok || r != "" {
+		t.Errorf("the page after the redirect got Referer %q (asked: %v)", r, ok)
+	}
+}
+
+// TestNoAnswer: what counts as no answer at all, as while Courant's internet is down, and what is an answer.
+func TestNoAnswer(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{&net.DNSError{Err: "server misbehaving", Name: "a.example", IsTemporary: true}, true}, // no resolver upstream
+		{&net.DNSError{Err: "i/o timeout", Name: "a.example", IsTimeout: true}, true},
+		{&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: network is unreachable")}, true},
+		{fmt.Errorf("fetch: %w", context.DeadlineExceeded), true},
+		{&net.DNSError{Err: "no such host", Name: "gone.example", IsNotFound: true}, false}, // the name doesn't exist
+		{&net.OpError{Op: "dial", Net: "tcp", Err: errLocal}, false},
+		{&statusError{http.StatusServiceUnavailable, "503 Service Unavailable"}, false},
+		{errors.New("XML syntax error"), false},
+	} {
+		if got := noAnswer(c.err); got != c.want {
+			t.Errorf("noAnswer(%v) = %v, want %v", c.err, got, c.want)
+		}
+	}
+}
+
+// TestOutage: three sites or more without an answer in a row, then a reply from a site, makes those feeds due again,
+// as Courant was offline; two sites, or a site that's down between replies, keep their backoff, as does a feed checked
+// since. A refused local address neither adds to the run nor ends it; a reply ends it as it comes, also when its check
+// fails later (a body cut short) or ends after others.
+func TestOutage(t *testing.T) {
+	st := newTestStore(t)
+	folder := mustFolder(t, st, "News")
+	var fds []feed
+	for _, host := range []string{"a.example", "b.example", "c.example", "d.example", "e.example"} {
+		fd, err := st.getFeed(mustFeed(t, st, folder, "https://"+host+"/feed"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fds = append(fds, fd)
+	}
+	const later = 9999999999 // the backoff each failure gave
+	reset := func() {
+		if _, err := st.db.Exec(`UPDATE feeds SET next_check = ?, errors = 1`, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset()
+	f := newFetcher(context.Background(), st)
+	offline := &net.DNSError{Err: "server misbehaving", Name: "x.example", IsTemporary: true}
+	silent := func(fd feed) { f.heard(fd, later, false, offline) }
+	answer := func(fd feed, err error) { f.replied(fd.ID); f.heard(fd, later, true, err) } // its reply, then its end
+	due := func() (ids []int64) {
+		for _, fd := range fds {
+			if got, err := st.getFeed(fd.ID); err == nil && got.NextCheck == 0 {
+				ids = append(ids, fd.ID)
+			}
+		}
+		return ids
+	}
+	silent(fds[0])
+	silent(fds[1])
+	answer(fds[4], nil) // a reply after two sites: one down, or two, not an outage
+	if ids := due(); len(ids) != 0 {
+		t.Fatalf("feeds %v due again after two sites without an answer", ids)
+	}
+
+	for _, fd := range fds[:4] {
+		silent(fd) // four sites, and one of them twice
+	}
+	silent(fds[0])
+	f.heard(fds[4], later, false, &net.OpError{Op: "dial", Net: "tcp", Err: errLocal}) // no answer from the internet
+	if ids := due(); len(ids) != 0 {
+		t.Fatalf("feeds %v due again after a refused address", ids)
+	}
+	answer(fds[4], &statusError{http.StatusNotFound, "404 Not Found"}) // an error is a reply too
+	if ids := due(); len(ids) != 4 {
+		t.Fatalf("feeds %v due again after the outage, want the 4 that had no answer", ids)
+	}
+	if got, _ := st.getFeed(fds[4].ID); got.NextCheck == 0 {
+		t.Error("the feed that replied is due again too")
+	}
+
+	reset()
+	for _, fd := range fds[:4] {
+		silent(fd)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET next_check = ? WHERE id = ?`, later+60, fds[1].ID); err != nil {
+		t.Fatal(err) // checked since, as with a 503 and its Retry-After
+	}
+	answer(fds[0], context.DeadlineExceeded) // a site that replied, its feed's body cut short
+	if ids := due(); len(ids) != 2 || ids[0] != fds[2].ID || ids[1] != fds[3].ID {
+		t.Fatalf("feeds %v due again, want only %d and %d: the one that replied and one checked since keep theirs",
+			ids, fds[2].ID, fds[3].ID)
+	}
+	if got, _ := st.getFeed(fds[1].ID); got.NextCheck != later+60 {
+		t.Errorf("the feed checked since: next check %d, want its own %d", got.NextCheck, later+60)
+	}
+
+	reset()
+	f.replied(fds[0].ID) // a long download's reply, before the outage began
+	for _, fd := range fds[1:4] {
+		silent(fd)
+	}
+	f.heard(fds[0], later, true, context.DeadlineExceeded) // its check ends only now
+	if ids := due(); len(ids) != 0 || len(f.quiet) != 3 {
+		t.Fatalf("a reply from before the outage ended it: feeds %v due, %d still noted", ids, len(f.quiet))
+	}
+	answer(fds[4], nil)
+	if ids := due(); len(ids) != 3 {
+		t.Fatalf("feeds %v due again once a site replied after the outage, want the 3 that had no answer", ids)
+	}
+
+	reset()
+	silent(fds[1])
+	silent(fds[2])
+	f.replied(fds[0].ID) // a slow feed's reply, between two sites and a third
+	silent(fds[3])
+	answer(fds[4], nil)               // a fast one, its check ending first
+	f.heard(fds[0], later, true, nil) // then the slow one's
+	if ids := due(); len(ids) != 0 {
+		t.Fatalf("feeds %v due again: two sites, a reply, then one, are no three in a row", ids)
+	}
+}
+
+// TestOutageCheck: a check notes whether the feed's site answered, whatever came of it: a connection refused is no
+// answer, a 503 is one, and ends the outage.
+func TestOutageCheck(t *testing.T) {
+	st := newTestStore(t)
+	busy := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Retry-After", "3600")
+		rw.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer busy.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close() // its port no longer answers
+	folder := mustFolder(t, st, "News")
+	quiet := mustFeed(t, st, folder, closed.URL+"/feed")
+	answers := mustFeed(t, st, folder, busy.URL+"/feed")
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test servers are on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	f.quiet[1001], f.quiet[1002] = quietFeed{"a.example", 1}, quietFeed{"b.example", 1} // two more sites, feeds gone
+	fd, _ := st.getFeed(quiet)
+	if _, err := f.check(fd, false); err == nil || len(f.quiet) != 3 {
+		t.Fatalf("a refused connection: %v, %d quiet, want 3", err, len(f.quiet))
+	}
+	fd, _ = st.getFeed(answers)
+	if _, err := f.check(fd, false); err == nil || len(f.quiet) != 0 {
+		t.Fatalf("a 503: %v, %d quiet, want the run ended", err, len(f.quiet))
+	}
+	if got, _ := st.getFeed(quiet); got.NextCheck != 0 {
+		t.Error("the feed without an answer isn't due again")
+	}
+	if got, _ := st.getFeed(answers); got.NextCheck < time.Now().Add(time.Hour-time.Minute).Unix() {
+		t.Errorf("the feed that answered lost its Retry-After: next check %d", got.NextCheck)
+	}
+}
+
+// TestCheckFailing: Settings' Check failing feeds checks every failing feed at once, and only those, and goes back to
+// Settings; the button shows only while feeds fail, on a phone too (not .wide).
+func TestCheckFailing(t *testing.T) {
+	st := newTestStore(t)
+	var working atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/working" {
+			working.Add(1)
+		}
+		io.WriteString(rw, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	folder := mustFolder(t, st, "News")
+	id := mustFeed(t, st, folder, server.URL+"/feed")
+	if _, err := st.db.Exec(`UPDATE feeds SET next_check = 9999999999, errors = 3, last_error = 'no answer'`); err != nil {
+		t.Fatal(err)
+	}
+	mustFeed(t, st, folder, server.URL+"/working") // working, and due: the next pass's, not this one's
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	h := newWeb(st, f, nil).routes()
+	get := func() string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings?back=/news", nil))
+		return rec.Body.String()
+	}
+	const button = `<button class="pill">Check failing feeds</button>`
+	if page := get(); !strings.Contains(page, `action="/feeds/check-failing"`) || !strings.Contains(page, button) {
+		t.Fatal("Settings lacks Check failing feeds while a feed fails")
+	}
+	form := strings.NewReader("back=%2Fsettings%3Fback%3D%2Fnews")
+	r := httptest.NewRequest(http.MethodPost, "/feeds/check-failing", form)
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/settings?back=/news" {
+		t.Fatalf("POST: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if fd, err := st.getFeed(id); err != nil || fd.Errors != 0 {
+		t.Fatalf("the failing feed after Check failing feeds: %+v, %v", fd, err)
+	}
+	if n := working.Load(); n != 0 {
+		t.Errorf("a working feed checked %d times with the failing ones", n)
+	}
+	if strings.Contains(get(), `action="/feeds/check-failing"`) {
+		t.Error("Settings shows Check failing feeds with none failing")
+	}
+}
+
+// TestCheckFailingShared: presses until Check failing feeds' pass has run share it, while Settings says Checking…; a
+// press once it has run starts another.
+func TestCheckFailingShared(t *testing.T) {
+	st := newTestStore(t)
+	mustFeed(t, st, mustFolder(t, st, "News"), "https://a.example/feed")
+	if _, err := st.db.Exec(`UPDATE feeds SET next_check = 9999999999, errors = 1`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	f := newFetcher(ctx, st)
+	h := newWeb(st, f, nil).routes()
+	f.mu.Lock() // a pass running
+	run := f.recheckFailing()
+	if f.recheckFailing() != run {
+		t.Fatal("a second press queued a second pass")
+	}
+	if ended, _ := run.wait(20 * time.Millisecond); ended || !f.checkingFailing() {
+		t.Fatal("the pass ran, or isn't said to wait, while another ran")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/settings", nil))
+	if !strings.Contains(rec.Body.String(), `<button class="pill" disabled>Checking…</button>`) {
+		t.Error("Settings doesn't say Checking… while the pass waits")
+	}
+	cancel() // its pass needn't reach a.example
+	f.mu.Unlock()
+	if ended, err := run.wait(time.Minute); !ended || err != nil || f.checkingFailing() {
+		t.Fatalf("the pass once its turn came: ended %v, %v, still checking %v", ended, err, f.checkingFailing())
+	}
+	next := f.recheckFailing()
+	if next == run {
+		t.Error("a press after the pass ran joined it")
+	}
+	next.wait(time.Minute)
+}
+
+// TestPageHead: a page read for its share image is read up to pageHead, not whole, and its image, in its head, is
+// found all the same.
+func TestPageHead(t *testing.T) {
+	st := newTestStore(t)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		io.WriteString(rw, `<html><head><meta property="og:image" content="/share.jpg"></head><body>`)
+		rw.Write(bytes.Repeat([]byte("article "), 2*pageHead/8)) // twice what's read
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	body, base, err := f.page(t.Context(), server.URL+"/article", pageHead)
+	if err != nil || len(body) != pageHead {
+		t.Fatalf("read %d bytes, %v; want the first %d", len(body), err, pageHead)
+	}
+	if img := ogImage(body, base); img != server.URL+"/share.jpg" {
+		t.Errorf("share image %q", img)
+	}
+}
+
+// TestFeedBounds: what a feed sends is kept within bounds: a title cut short, a link or an image's address longer
+// than any real one left out, an id past maxGUID stored by its hash, the same at every check.
+func TestFeedBounds(t *testing.T) {
+	long := strings.Repeat("w", 10000) // no word to break at: cut at the most a title may be
+	now := time.Now()
+	base, _ := url.Parse("https://example.com/feed")
+	items := func() []newItem {
+		return convert(&gofeed.Feed{Items: []*gofeed.Item{
+			{Title: long, Link: "https://example.com/a", GUID: long, PublishedParsed: &now,
+				Description: `<img src="https://example.com/` + long + `.jpg">`},
+			{Title: "No link a card can use", PublishedParsed: &now,
+				Link: "https://example.com/" + strings.Repeat("x", maxAddr)},
+		}}, base, now)
+	}
+	got := items()
+	if len(got) != 1 {
+		t.Fatalf("%d items, want the one with a usable link", len(got))
+	}
+	it := got[0]
+	if n := utf8.RuneCountInString(it.Title); n != maxTitle || !strings.HasSuffix(it.Title, "…") {
+		t.Errorf("title of %d characters: %.40q…", n, it.Title)
+	}
+	if it.Image != "" {
+		t.Errorf("an image address of %d bytes kept", len(it.Image))
+	}
+	if !strings.HasPrefix(it.GUID, "sha256:") || len(it.GUID) > maxGUID || it.GUID != items()[0].GUID {
+		t.Errorf("id %q", it.GUID)
+	}
+	for in, want := range map[string]string{
+		"  Tech  ": "Tech", strings.Repeat("é", maxName+5): strings.Repeat("é", maxName),
+	} {
+		if got := short(in, maxName); got != want {
+			t.Errorf("short(%.20q…) = %.20q…, %d characters", in, got, utf8.RuneCountInString(got))
+		}
+	}
+}
+
+// TestCheckBounds: a check keeps a failure's reason, a feed's validators and its moved address within bounds too.
+func TestCheckBounds(t *testing.T) {
+	st := newTestStore(t)
+	long := strings.Repeat("x", 4000)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/moved":
+			http.Redirect(rw, r, "/feed?"+long, http.StatusMovedPermanently)
+		case "/gone":
+			rw.WriteHeader(http.StatusGone)
+			return
+		}
+		rw.Header().Set("ETag", `"`+long+`"`)
+		io.WriteString(rw, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	id := mustFeed(t, st, mustFolder(t, st, "News"), server.URL+"/moved")
+	if err := f.checkNow(id); err != nil {
+		t.Fatal(err)
+	}
+	if fd, _ := st.getFeed(id); fd.Errors != 0 || fd.URL != server.URL+"/moved" || fd.ETag != "" {
+		t.Errorf("after a move to an address too long: errors %d, address of %d bytes, ETag of %d", fd.Errors, len(fd.URL),
+			len(fd.ETag))
+	}
+	if n := utf8.RuneCountInString(clip(strings.Repeat("x", 2*maxError), maxError)); n != maxError {
+		t.Errorf("a failure's reason of %d characters", n)
 	}
 }

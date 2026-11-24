@@ -1,31 +1,37 @@
 {{define "settings"}}{{template "top" .}}
 <header class="bar"><div class="in">
 <div class="lead">{{template "home"}}<a class="icon desk" href="{{.Back}}" title="Close Settings" aria-label="Close Settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Settings</span></h1></div>
-<div class="actions"><a class="icon phone on" href="{{.Back}}" accesskey="," title="Close Settings · ⌃⌥," aria-label="Close Settings">{{template "i-settings"}}</a></div>
+<div class="actions"><a class="icon phone" href="{{.Back}}" accesskey="," title="Close Settings · ⌃⌥," aria-label="Close Settings">{{template "i-close"}}</a></div>
 </div></header>
-<main class="cards">
+<main class="cards" id="main" tabindex="-1">
 <section class="section">
-<div class="head"><h2>Feeds</h2>{{with .Totals}}{{with .Failing}}<span class="err">{{.}} failing</span>{{end}}<span class="meta">{{num .Feeds}} {{if eq .Feeds 1}}feed{{else}}feeds{{end}} · {{num .Unread}} unread</span>{{end}}</div>
+<div class="head"><h2>Feeds</h2>{{with .Totals}}{{with .Failing}}<span class="err">{{.}} failing</span>{{end}}<span class="meta">{{num .Feeds}} {{if eq .Feeds 1}}feed{{else}}feeds{{end}} · {{num .Unread}} unread · {{num .Read}} read</span>{{end}}</div>
 <p class="meta wide">Add, move and check your feeds, and import or export them as OPML.</p>
-<a class="pill primary wide" href="/feeds">Manage feeds</a>
-</section>
-<section class="section">
-<h2 id="read">Read articles</h2>
-<form class="segs" method="post" action="/settings/read" aria-labelledby="read"><input type="hidden" name="back" value="{{.Here}}">
-<button class="seg{{if .HideRead}} on{{end}}" name="read" value="hide" aria-pressed="{{.HideRead}}">Hide</button>
-<button class="seg{{if not .HideRead}} on{{end}}" name="read" value="show" aria-pressed="{{not .HideRead}}">Show</button>
-</form>
+{{/* While feeds fail: all of them checked again at once, as after an outage (Courant does that itself once its
+   internet is back, when three sites or more had no answer), on a phone too, which has no Manage feeds. */}}
+<div class="inline"><a class="pill primary wide" href="/feeds">Manage feeds</a>
+{{if .Totals.Failing}}<form method="post" action="/feeds/check-failing"><input type="hidden" name="back" value="{{.Here}}">{{if .Checking}}<button class="pill" disabled>Checking…</button>{{else}}<button class="pill">Check failing feeds</button>{{end}}</form>
+{{end}}</div>
 </section>
 <section class="section">
 <h2 id="view">View</h2>
+<p class="meta">Cards with a picture and a summary each, or a list to skim more at once, on this device.</p>
 <form class="segs" method="post" action="/settings/view" aria-labelledby="view"><input type="hidden" name="back" value="{{.Here}}">
 <button class="seg{{if not .List}} on{{end}}" name="view" value="cards" aria-pressed="{{not .List}}">Cards</button>
 <button class="seg{{if .List}} on{{end}}" name="view" value="list" aria-pressed="{{.List}}">List</button>
 </form>
 </section>
+<section class="section">
+<h2 id="read">Read articles</h2>
+<p class="meta">Hide lists only the unread articles, keeping the ones you open until you go to another list; Show lists them all, on this device.</p>
+<form class="segs" method="post" action="/settings/read" aria-labelledby="read"><input type="hidden" name="back" value="{{.Here}}">
+<button class="seg{{if .HideRead}} on{{end}}" name="read" value="hide" aria-pressed="{{.HideRead}}">Hide</button>
+<button class="seg{{if not .HideRead}} on{{end}}" name="read" value="show" aria-pressed="{{not .HideRead}}">Show</button>
+</form>
+</section>
 {{with .Cache}}<section class="section">
 <div class="head"><h2 id="images">Images</h2><span class="meta">{{num .Count}} {{if eq .Count 1}}image{{else}}images{{end}} · {{size .Bytes}} of {{size .Limit}}</span></div>
-<p class="meta">From Courant, which fetches each image once and keeps it up to 30 days, or straight from the sites.</p>
+<p class="meta">From Courant, which fetches each image once and keeps it up to 30 days, or straight from the sites, on this device.</p>
 {{if .Low}}<p class="err">The drive has less than 1 GB free: new images show, but aren't kept.</p>{{end}}
 <form class="segs" method="post" action="/settings/images" aria-labelledby="images"><input type="hidden" name="back" value="{{$.Here}}">
 <button class="seg{{if not $.SiteImages}} on{{end}}" name="images" value="courant" aria-pressed="{{not $.SiteImages}}">Courant</button>
@@ -34,24 +40,41 @@
 </section>{{end}}
 <section class="section">
 <h2 id="appearance">Appearance</h2>
+<p class="meta">Light, dark, or as the device itself is set (System), on this device.</p>
 <form class="segs" method="post" action="/settings/theme" aria-labelledby="appearance"><input type="hidden" name="back" value="{{.Here}}">
 <button class="seg{{if eq .Theme ""}} on{{end}}" name="theme" value="system" aria-pressed="{{eq .Theme ""}}">System</button>
 <button class="seg{{if eq .Theme "light"}} on{{end}}" name="theme" value="light" aria-pressed="{{eq .Theme "light"}}">Light</button>
 <button class="seg{{if eq .Theme "dark"}} on{{end}}" name="theme" value="dark" aria-pressed="{{eq .Theme "dark"}}">Dark</button>
 </form>
 </section>
-<section class="section" id="keys">
+{{if .LogoCard}}<section class="section desk" id="logo">
+<div class="head"><h2>Logo</h2><span class="meta">{{with .LogoIs}}{{.}}{{else}}None{{end}}</span></div>
+{{with .LogoV}}<img class="logo-preview" src="{{.}}" alt="The logo">
+{{end}}<p class="meta">Shown above Settings in the sidebar, 316px wide: 632px or more is sharp on every screen. PNG, JPEG, WebP or SVG, 2 MB at most. Show or Hide, on this device.</p>
+{{with .Err}}<p class="err" role="alert">{{.}}</p>
+{{end}}{{/* One row: the file and Upload on the left, Remove pushed to the right while there's a logo; Show and Hide
+   a block below. Upload's way back is in its address, so it holds also when the file is refused. */}}
+<div class="inline">
+<form class="inline" method="post" action="/settings/logo?back={{.Here}}" enctype="multipart/form-data"><input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/svg+xml" required aria-label="Logo file"><button class="pill">Upload</button></form>
+{{if .LogoV}}<form class="push" method="post" action="/settings/logo/remove"><input type="hidden" name="back" value="{{.Here}}"><button class="pill danger">Remove</button></form>
+{{end}}</div>
+{{if .LogoV}}<form class="segs below" method="post" action="/settings/logo/show" aria-label="Logo"><input type="hidden" name="back" value="{{.Here}}">
+<button class="seg{{if .LogoOn}} on{{end}}" name="logo" value="show" aria-pressed="{{.LogoOn}}">Show</button>
+<button class="seg{{if not .LogoOn}} on{{end}}" name="logo" value="hide" aria-pressed="{{not .LogoOn}}">Hide</button>
+</form>
+{{end}}</section>
+{{end}}<section class="section" id="keys">
 <h2>Keyboard shortcuts</h2>
 <p class="meta">On Windows, ⌃⌥ is Alt (Alt and Shift in Firefox).</p>
 <dl class="keys">
 <dt>⌃⌥A</dt><dd>All</dd>
-<dt>⌃⌥F</dt><dd>Favourites</dd>
+<dt>⌃⌥F</dt><dd>Favorites</dd>
 <dt>⌃⌥J ⌃⌥K</dt><dd>The folder before or after this one</dd>
 <dt>⌃⌥P ⌃⌥N</dt><dd>Newer or older articles</dd>
 <dt>⌃⌥S</dt><dd>Search; again to close it</dd>
 <dt>⌃⌥R</dt><dd>Refresh</dd>
 <dt>⌃⌥V</dt><dd>Cards or list, from two cards across</dd>
-<dt>⌃⌥,</dt><dd>Settings, and again back where you were; on Feeds, back to Settings</dd>
+<dt>⌃⌥,</dt><dd>Settings, and again back where you were</dd>
 </dl>
 </section>
 <p class="copyright">Courant {{version}} · Copyright © 2026 Stouthart</p>

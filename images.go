@@ -33,7 +33,8 @@ import (
 // choose the sites in Settings instead.
 const (
 	imageFloor  = 1 << 30          // free space left on the drive; below it, images are sent but not kept
-	imageRetry  = 24 * time.Hour   // an image that couldn't be fetched isn't tried again for this long
+	imageRetry  = 24 * time.Hour   // an image whose site has none isn't tried again for this long, nor one that waits most
+	imageAgain  = time.Minute      // one whose failure may pass (passing) waits this long at least
 	imageWait   = 30 * time.Second // for one image
 	imageJobs   = 8                // images fetched at once, at most
 	imageAccept = "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8,*/*;q=0.5"
@@ -149,8 +150,8 @@ func (c *imageCache) info() *cacheInfo {
 }
 
 // ServeHTTP answers /img/<id>/<key>: the copy when there is one, without a look at the database; else the article's
-// image, fetched now, when its key is the one asked for. What can't be fetched doesn't show: the browser is never
-// sent to the site.
+// image, fetched now, when its key is the one asked for. What can't be fetched, or is gone, shows as the card's own
+// gray (unavailable): the browser is never sent to the site.
 func (c *imageCache) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	key := r.PathValue("key")
@@ -166,7 +167,7 @@ func (c *imageCache) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		log.Print(err)
 	}
 	if err != nil || image == "" || imageKey(image) != key { // gone, or a page from before the image changed
-		http.NotFound(rw, r)
+		unavailable(rw)
 		return
 	}
 	c.fetch(rw, r, image, key)
@@ -198,15 +199,42 @@ func send(rw http.ResponseWriter, r *http.Request, f io.ReadSeeker, ext string, 
 	http.ServeContent(rw, r, "", made, f)
 }
 
-// unavailable answers for an image Courant can't fetch: nothing, and nothing the browser keeps.
+// blank is a transparent GIF of one pixel.
+var blank = []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00" +
+	",\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+
+// unavailable answers for an image Courant can't show: blank, so the card shows its own gray in its place, 16:9 as any
+// image's (an error would show the browser's broken-image box, which Safari draws in a size of its own, making a row
+// of cards taller); and nothing the browser keeps, so a later page asks again.
 func unavailable(rw http.ResponseWriter) {
+	rw.Header().Set("Content-Type", "image/gif")
 	rw.Header().Set("Cache-Control", "no-store")
-	http.Error(rw, "Image unavailable.", http.StatusBadGateway)
+	rw.Write(blank)
+}
+
+// passing is a failure that may pass: no answer, as while the network starts after a restart; a busy or failing site
+// (408, 429, 5xx); an image cut off. Tried again after a minute (imageAgain), or as late as the site asks
+// (Retry-After), up to a day; where a site that has no such image, or sends what isn't one, waits the day.
+type passing struct {
+	err   error
+	after time.Duration
+}
+
+func (p *passing) Error() string { return p.err.Error() }
+
+func (p *passing) Unwrap() error { return p.err }
+
+// cutOff is a body's read error: one that may pass, but one too big for Courant, which stays so.
+func cutOff(err error) error {
+	if errors.Is(err, errTooBig) {
+		return err
+	}
+	return &passing{err, imageAgain}
 }
 
 // fetch gets an image from its site, one request at a time per image: another for it, such as the same picture on
 // another card, waits, then gets the copy, or, when none was kept, fetches it in turn. An image that couldn't be
-// fetched isn't tried again for a day.
+// fetched isn't tried again for a day, or for as long as a failure that may pass asks (passing).
 func (c *imageCache) fetch(rw http.ResponseWriter, r *http.Request, image, key string) {
 	for {
 		c.mu.Lock()
@@ -271,8 +299,12 @@ func (c *imageCache) lead(rw http.ResponseWriter, r *http.Request, image, key st
 	if err != nil {
 		leave()
 		if c.ctx.Err() == nil {
+			retry := imageRetry
+			if p, ok := errors.AsType[*passing](err); ok {
+				retry = p.after
+			}
 			c.mu.Lock()
-			c.failed[key] = time.Now().Add(imageRetry)
+			c.failed[key] = time.Now().Add(retry)
 			c.mu.Unlock()
 		}
 		release()
@@ -314,19 +346,36 @@ func (c *imageCache) download(image string, spool bool) (*fetched, error) {
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", imageAccept)
-	resp, err := (&http.Client{Transport: c.tr}).Do(req)
+	client := &http.Client{Transport: c.tr, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return http.ErrUseLastResponse // the tenth answer, a redirect still, which is no image (nine followed)
+		}
+		r.Header.Del("Referer") // an image's address can carry a key: never handed on to the next
+		return nil
+	}}
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, bare(err)
+		if err = bare(err); errors.Is(err, errLocal) { // a site at a home address is refused, not out of reach
+			return nil, err
+		}
+		return nil, &passing{err, imageAgain}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, &statusError{resp.StatusCode, resp.Status}
+	if code := resp.StatusCode; code != http.StatusOK {
+		err := &statusError{code, resp.Status}
+		if code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500 {
+			return nil, &passing{err, min(imageRetry, max(imageAgain, serverHint(resp.Header, time.Now())))}
+		}
+		return nil, err
 	}
 	if resp.ContentLength > maxBody {
 		return nil, errTooBig
 	}
 	body := bufio.NewReader(resp.Body)
-	head, _ := body.Peek(512) // a short image has fewer; a failed read shows in the copy below
+	head, err := body.Peek(512)      // a short image has fewer, and io.EOF
+	if err != nil && err != io.EOF { // cut off within them: the copy below wouldn't see it, as Peek clears the error
+		return nil, &passing{err, imageAgain}
+	}
 	ext := imageKind(head)
 	if ext == "" {
 		return nil, errNotImage
@@ -334,7 +383,7 @@ func (c *imageCache) download(image string, spool bool) (*fetched, error) {
 	if !spool {
 		data, err := readBody(body) // a body cut short, against its length, is an error here, as below
 		if err != nil {
-			return nil, err
+			return nil, cutOff(err)
 		}
 		return &fetched{bytes.NewReader(data), nil, ext, int64(len(data))}, nil
 	}
@@ -349,7 +398,7 @@ func (c *imageCache) download(image string, spool bool) (*fetched, error) {
 	if err != nil { // sending seeks to the start itself
 		f.Close()
 		os.Remove(f.Name())
-		return nil, err
+		return nil, cutOff(err)
 	}
 	return &fetched{f, f, ext, n}, nil
 }

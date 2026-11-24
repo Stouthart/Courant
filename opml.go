@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/xml"
+	"errors"
 	"io"
 	"os"
+	"strings"
 )
 
 type outline struct {
@@ -28,27 +31,52 @@ func importOPML(st *store, file string) (int, error) {
 
 // readOPML adds the feeds in OPML, each top-level outline becoming a folder, and returns how many were new.
 // Feeds already in the database are left as they are. Other XML, such as a feed itself, is refused rather than
-// read as an OPML file without feeds.
+// read as an OPML file without feeds. A name comes in within maxName, as one typed.
 func readOPML(st *store, r io.Reader) (int, error) {
 	var doc struct {
 		XMLName  xml.Name  `xml:"opml"`
 		Outlines []outline `xml:"body>outline"`
 	}
-	if err := xml.NewDecoder(r).Decode(&doc); err != nil {
+	d := xml.NewDecoder(r)
+	if err := d.Decode(&doc); err != nil {
 		return 0, err
+	}
+	// After </opml> only white space, comments and processing instructions (not a second <?xml?>): a file with more,
+	// as a second document, the start of one or text, is refused whole, before a single feed goes in.
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+		switch t := tok.(type) {
+		case xml.Comment:
+			continue
+		case xml.ProcInst:
+			if !strings.EqualFold(t.Target, "xml") {
+				continue
+			}
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) == 0 {
+				continue
+			}
+		}
+		return 0, errors.New("there's more after </opml>")
 	}
 	n := 0
 	var walk func(folder string, list []outline) error
 	walk = func(folder string, list []outline) error {
 		for _, o := range list {
-			name := cmp.Or(o.Title, o.Text)
+			name := short(cmp.Or(o.Title, o.Text), maxName)
 			// Only http and https addresses get in; an outline with anything else is skipped, its children not.
 			if xmlURL := resolve(nil, o.XMLURL); xmlURL != "" {
 				fid, err := st.folderID(folder)
 				if err != nil {
 					return err
 				}
-				_, added, err := st.addFeed(fid, cmp.Or(name, xmlURL), xmlURL, resolve(nil, o.HTMLURL))
+				_, added, err := st.addFeed(fid, cmp.Or(name, short(xmlURL, maxName)), xmlURL, resolve(nil, o.HTMLURL))
 				if err != nil {
 					return err
 				}

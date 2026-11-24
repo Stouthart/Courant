@@ -91,6 +91,12 @@ func imageArticles(t *testing.T, st *store, images ...string) []int64 {
 	return ids
 }
 
+// isBlank: rec is what a card shows for an image Courant can't show: the blank, which the browser doesn't keep.
+func isBlank(rec *httptest.ResponseRecorder) bool {
+	return rec.Code == http.StatusOK && rec.Body.String() == string(blank) && rec.Header().Get("Location") == "" &&
+		rec.Header().Get("Content-Type") == "image/gif" && rec.Header().Get("Cache-Control") == "no-store"
+}
+
 func imageGetter(h http.Handler) func(string, ...*http.Cookie) *httptest.ResponseRecorder {
 	return func(path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -145,14 +151,12 @@ func TestImageProxy(t *testing.T) {
 		t.Errorf("info = %+v, want 2 copies of %d bytes", info, len(testJPEG)+len(testPNG))
 	}
 
-	for round := range 2 { // the SVG and the 404 don't show; the second time without asking their site
+	for round := range 2 { // the SVG and the 404 show blank; the second time without asking their site
 		for _, v := range []struct {
 			id    int64
 			image string
 		}{{ids[3], svg}, {ids[4], gone}} {
-			rec := get(c.addr(v.id, v.image))
-			if rec.Code != http.StatusBadGateway || rec.Header().Get("Location") != "" ||
-				rec.Header().Get("Cache-Control") != "no-store" || strings.HasPrefix(rec.Header().Get("Content-Type"), "image/") {
+			if rec := get(c.addr(v.id, v.image)); !isBlank(rec) {
 				t.Errorf("round %d, %s: %d %v", round, v.image, rec.Code, rec.Header())
 			}
 		}
@@ -173,7 +177,8 @@ func TestImageProxy(t *testing.T) {
 		fmt.Sprintf("/img/%d/%s", ids[0], strings.ToUpper(imageKey(jpg))),
 		"/img/" + imageKey(jpg) + ".jpg", // 2.0's first addresses
 	} {
-		if rec := get(path); rec.Code == http.StatusOK || strings.HasPrefix(rec.Header().Get("Location"), server.URL) {
+		rec := get(path)
+		if rec.Code == http.StatusOK && !isBlank(rec) || strings.HasPrefix(rec.Header().Get("Location"), server.URL) {
 			t.Errorf("GET %s = %d %q, want no image", path, rec.Code, rec.Header().Get("Location"))
 		}
 	}
@@ -253,30 +258,34 @@ func TestImageProxyBrowserGone(t *testing.T) {
 	}
 }
 
-// TestImageProxyIncomplete checks that an image cut short, against its length, is neither sent nor kept: fetched to
-// a file, and into memory below the floor.
+// TestImageProxyIncomplete checks that an image cut short, against its length, is neither sent nor kept, and is
+// tried again after a minute: fetched to a file, and into memory below the floor; cut off after the first 512 bytes
+// Courant looks at, and within them (where Peek has the error, not the copy).
 func TestImageProxyIncomplete(t *testing.T) {
 	st := newTestStore(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		data := testJPEG + strings.Repeat("x", 1024)
+		data := testJPEG
+		if strings.HasPrefix(r.URL.Path, "/long") {
+			data += strings.Repeat("x", 1024)
+		}
 		rw.Header().Set("Content-Length", fmt.Sprint(len(data)+1))
 		rw.Write([]byte(data))
 	}))
 	defer srv.Close()
-	images := []string{srv.URL + "/a.jpg", srv.URL + "/b.jpg"}
+	images := []string{srv.URL + "/long-a.jpg", srv.URL + "/short-a.jpg", srv.URL + "/long-b.jpg",
+		srv.URL + "/short-b.jpg"}
 	ids := imageArticles(t, st, images...)
 	dir := t.TempDir()
 	c := newTestCache(t, st, dir)
 	w := newWeb(st, nil, nil)
 	w.img = c
 	get := imageGetter(w.routes())
-	for i, floor := range []uint64{0, math.MaxUint64} {
+	for i, floor := range []uint64{0, 0, math.MaxUint64, math.MaxUint64} {
 		c.floor = floor
-		rec := get(c.addr(ids[i], images[i]))
-		if rec.Code != http.StatusBadGateway || rec.Header().Get("Cache-Control") != "no-store" ||
-			strings.HasPrefix(rec.Header().Get("Content-Type"), "image/") {
-			t.Errorf("an image cut short, floor %d: %d %v", floor, rec.Code, rec.Header())
+		if rec := get(c.addr(ids[i], images[i])); !isBlank(rec) {
+			t.Errorf("%s cut short, floor %d: %d %v", images[i], floor, rec.Code, rec.Header())
 		}
+		retryWithin(t, c, images[i], imageAgain)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 || c.info().Count != 0 {
 		t.Errorf("an image cut short left %v, %v, %+v", entries, err, c.info())
@@ -623,5 +632,76 @@ func TestImageKind(t *testing.T) {
 		if got := imageKind([]byte(head)); got != want {
 			t.Errorf("imageKind(%q) = %q, want %q", head, got, want)
 		}
+	}
+}
+
+// TestImageProxyUnreached: an image whose site can't be reached at all, as before the network is up after a restart,
+// shows blank and is tried again after a minute, not a day; a site that answered with no image waits the day.
+func TestImageProxyUnreached(t *testing.T) {
+	st := newTestStore(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {}))
+	image := srv.URL + "/a.jpg"
+	srv.Close() // nothing listens there now: refused, as an address not yet reachable
+	ids := imageArticles(t, st, image)
+	c := newTestCache(t, st, t.TempDir())
+	w := newWeb(st, nil, nil)
+	w.img = c
+	get := imageGetter(w.routes())
+	if rec := get(c.addr(ids[0], image)); !isBlank(rec) {
+		t.Fatalf("an unreachable image: %d %v", rec.Code, rec.Header())
+	}
+	retryWithin(t, c, image, imageAgain)
+}
+
+// retryWithin: image isn't tried again before most of wait has passed, nor later than wait.
+func retryWithin(t *testing.T, c *imageCache, image string, wait time.Duration) {
+	t.Helper()
+	c.mu.Lock()
+	until := c.failed[imageKey(image)]
+	c.mu.Unlock()
+	if left := time.Until(until); left <= wait-5*time.Second || left > wait {
+		t.Errorf("%s tried again in %v, want %v", image, left, wait)
+	}
+}
+
+// TestImageProxyBusy: a busy or failing site's image is tried again as late as the site asks, a minute at least; one
+// the site hasn't, after a day. A redirect to the image doesn't hand on the address before it (Referer).
+func TestImageProxyBusy(t *testing.T) {
+	st := newTestStore(t)
+	var referer atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/busy":
+			rw.Header().Set("Retry-After", "120")
+			rw.WriteHeader(http.StatusServiceUnavailable)
+		case "/many":
+			rw.WriteHeader(http.StatusTooManyRequests)
+		case "/moved":
+			http.Redirect(rw, r, "/a.jpg", http.StatusFound)
+		case "/a.jpg":
+			referer.Store(r.Header.Get("Referer"))
+			rw.Write([]byte(testJPEG))
+		default:
+			http.NotFound(rw, r)
+		}
+	}))
+	defer srv.Close()
+	images := []string{srv.URL + "/busy", srv.URL + "/many", srv.URL + "/gone", srv.URL + "/moved?key=secret"}
+	ids := imageArticles(t, st, images...)
+	c := newTestCache(t, st, t.TempDir())
+	w := newWeb(st, nil, nil)
+	w.img = c
+	get := imageGetter(w.routes())
+	for i, wait := range []time.Duration{2 * time.Minute, imageAgain, imageRetry} {
+		if rec := get(c.addr(ids[i], images[i])); !isBlank(rec) {
+			t.Fatalf("%s: %d %v", images[i], rec.Code, rec.Header())
+		}
+		retryWithin(t, c, images[i], wait)
+	}
+	if rec := get(c.addr(ids[3], images[3])); rec.Body.String() != testJPEG {
+		t.Fatalf("the redirected image: %d %q", rec.Code, rec.Body.String())
+	}
+	if r, _ := referer.Load().(string); r != "" {
+		t.Errorf("the redirect handed on %q", r)
 	}
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"html"
 	"net/url"
 	"path"
@@ -15,9 +17,17 @@ import (
 	ext "github.com/mmcdole/gofeed/extensions"
 )
 
+// What a feed sends is kept within bounds, so a broken or hostile one can't make every page that shows its articles
+// megabytes long: a summary and a title cut short, a feed's or a folder's name too (typed or imported as well); a link
+// or an image's address longer than any real one is none; an item's id past maxGUID goes by its hash.
 const (
-	maxSummary = 400 // characters kept; a card shows three lines
-	wantWidth  = 768 // image width to aim for: a card is up to about 380 px wide, so this covers a 2x screen
+	maxSummary = 400  // characters kept; a card shows three lines
+	maxTitle   = 300  // of an article's title; a card shows three lines of it
+	maxName    = 100  // of a feed's or a folder's name
+	maxAddr    = 2000 // bytes of a link, a feed's or an image's address: what browsers and servers take anyway
+	maxGUID    = 500  // bytes of an item's id as stored
+	maxError   = 300  // characters of a failed check's reason, which the Feeds page shows
+	wantWidth  = 768  // image width to aim for: a card is up to about 380 px wide, so this covers a 2x screen
 )
 
 // convert turns a parsed feed into items to store, all unread. Items older than keepFor are left out; older ones
@@ -51,11 +61,20 @@ func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 			continue
 		}
 		page, _ := url.Parse(link)
+		summary := plain(it.Description)
+		if summary == "" { // a description can be just an image; only then the whole article
+			summary = plain(it.Content)
+		}
+		guid := cmp.Or(it.GUID, link)
+		if len(guid) > maxGUID { // by its hash: an item stored under the long one is still found by its link
+			sum := sha256.Sum256([]byte(guid))
+			guid = "sha256:" + hex.EncodeToString(sum[:])
+		}
 		items = append(items, newItem{
-			GUID:      cmp.Or(it.GUID, link),
-			Title:     cmp.Or(plain(it.Title), "(untitled)"),
+			GUID:      guid,
+			Title:     clip(cmp.Or(plain(it.Title), "(untitled)"), maxTitle),
 			Link:      link,
-			Summary:   clip(cmp.Or(plain(it.Description), plain(it.Content)), maxSummary), // a description can be just an image
+			Summary:   clip(summary, maxSummary),
 			Image:     resolve(page, image(it)),
 			Published: pub.Unix(),
 		})
@@ -63,7 +82,8 @@ func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 	return items
 }
 
-// resolve makes ref absolute against base; it returns "" unless the result is an http or https URL.
+// resolve makes ref absolute against base; it returns "" unless the result is an http or https URL, of maxAddr bytes
+// at most.
 func resolve(base *url.URL, ref string) string {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -79,7 +99,10 @@ func resolve(base *url.URL, ref string) string {
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Opaque != "" {
 		return ""
 	}
-	return u.String()
+	if s := u.String(); len(s) <= maxAddr {
+		return s
+	}
+	return ""
 }
 
 // image picks an item's picture from what the feed offers, best first: Media RSS images, an image enclosure, the
@@ -311,18 +334,30 @@ func isTagStart(c byte) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '/' || c == '!' || c == '?'
 }
 
-// clip shortens s to at most n characters, at a word boundary, with an ellipsis.
+// short is a name someone typed, or an OPML file brought: its first n characters, no more.
+func short(s string, n int) string {
+	s = strings.TrimSpace(s)
+	for i := range s {
+		if n == 0 {
+			return strings.TrimSpace(s[:i])
+		}
+		n--
+	}
+	return s
+}
+
+// clip shortens s to at most n characters, its ellipsis counted: cut at a word boundary where there is one.
 func clip(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
-	cut := 0
+	cut, room := 0, n-1 // the ellipsis takes one
 	for i := range s {
-		if n == 0 {
+		if room <= 0 {
 			cut = i
 			break
 		}
-		n--
+		room--
 	}
 	if sp := strings.LastIndexByte(s[:cut], ' '); sp > 0 {
 		cut = sp

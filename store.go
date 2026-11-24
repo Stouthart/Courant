@@ -59,13 +59,13 @@ CREATE INDEX IF NOT EXISTS items_feed_unread_newest ON items (feed_id, published
 DROP INDEX IF EXISTS items_feed_unread;
 DROP INDEX IF EXISTS items_feed_read;
 CREATE INDEX IF NOT EXISTS feeds_folder ON feeds (folder_id);
--- Folder names are unique however they're capitalised, so Tech and tech can't both exist.
+-- Folder names are unique however they're capitalized, so Tech and tech can't both exist.
 CREATE UNIQUE INDEX IF NOT EXISTS folders_name_nocase ON folders (name COLLATE NOCASE);
 `
 
 // itemsTable is the items' columns. AUTOINCREMENT, as an id outlives its item: a page still open elsewhere has it on
 // its cards, and Mark read's watermark is one. A plain INTEGER PRIMARY KEY hands the highest id out again once its
-// item is gone (its feed removed), and an old page would then open, favour or mark read a newer article.
+// item is gone (its feed removed), and an old page would then open, favor or mark read a newer article.
 const itemsTable = `
   id           INTEGER PRIMARY KEY AUTOINCREMENT, -- never one a deleted item had
   feed_id      INTEGER NOT NULL REFERENCES feeds (id) ON DELETE CASCADE,
@@ -76,7 +76,7 @@ const itemsTable = `
   image        TEXT NOT NULL,
   published    INTEGER NOT NULL,
   read         INTEGER NOT NULL DEFAULT 0,
-  favourite_at INTEGER NOT NULL DEFAULT 0, -- unix time it was made a favourite; 0 for not
+  favorite_at INTEGER NOT NULL DEFAULT 0, -- unix time it was made a favorite; 0 for not
   UNIQUE (feed_id, guid)
 
 `
@@ -125,16 +125,16 @@ type card struct {
 	Image     string
 	Published int64
 	Read      bool
-	Favourite bool // one of the favourites
+	Favorite  bool // one of the favorites
 	Eager     bool // the page's first image, without loading="lazy" (set by the web side)
 }
 
-// scope narrows the article pages to a folder, a single feed or the favourites; all zero is All. unread lists only
+// scope narrows the article pages to a folder, a single feed or the favorites; all zero is All. unread lists only
 // the unread ones in the window, the ones the counts count, for a device that hides read ones (Settings › Read
 // articles), and kept with them: the ones it just opened from this page, read now, which stay for their hearts.
 type scope struct {
 	folder, feed int64
-	favourites   bool
+	favorites    bool
 	unread       bool
 	kept         []int64 // with unread: the ids of the read ones it keeps (keptFrom)
 	search       string  // an FTS5 query (ftsQuery): the items it finds, in folder if one is given
@@ -192,7 +192,8 @@ func openStore(path string) (*store, error) {
 		return nil, err
 	}
 	// A folder exists for its feeds; one left empty before folders went with their last feed goes now.
-	if _, err := db.Exec(`DELETE FROM folders WHERE NOT EXISTS (SELECT 1 FROM feeds WHERE folder_id = folders.id)`); err != nil {
+	if _, err := db.Exec(`DELETE FROM folders
+		WHERE NOT EXISTS (SELECT 1 FROM feeds WHERE folder_id = folders.id)`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -241,28 +242,43 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
-	// Favourites: when an article was made one, 0 for not, with an index for the few that are. A database from the
-	// day they were called Read later has the column as saved_at, and keeps what it holds.
-	var saved, favourite bool
-	if err := db.QueryRow(`SELECT COALESCE(SUM(name = 'saved_at'), 0) > 0, COALESCE(SUM(name = 'favourite_at'), 0) > 0
-		FROM pragma_table_info('items')`).Scan(&saved, &favourite); err != nil {
+	// Favorites: when an article was made one, 0 for not, with an index for the few that are. An older database
+	// keeps what it holds: one from the day they were called Read later has the column as saved_at, one from before
+	// the US spelling as favourite_at, with its index items_favourite. Both columns at once, as an older Courant
+	// started on an upgraded database adds an empty favourite_at, keep favorite_at's and those made there since.
+	var saved, british, favorite bool
+	if err := db.QueryRow(`SELECT COALESCE(SUM(name = 'saved_at'), 0) > 0, COALESCE(SUM(name = 'favourite_at'), 0) > 0,
+		COALESCE(SUM(name = 'favorite_at'), 0) > 0 FROM pragma_table_info('items')`).
+		Scan(&saved, &british, &favorite); err != nil {
 		return err
 	}
 	switch {
 	case saved:
 		if _, err := db.Exec(`DROP INDEX IF EXISTS items_saved;
-			ALTER TABLE items RENAME COLUMN saved_at TO favourite_at`); err != nil {
+			ALTER TABLE items RENAME COLUMN saved_at TO favorite_at`); err != nil {
 			return err
 		}
-	case !favourite:
-		if _, err := db.Exec(`ALTER TABLE items ADD COLUMN favourite_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+	case british && favorite:
+		if _, err := db.Exec(`DROP INDEX IF EXISTS items_favourite;
+			UPDATE items SET favorite_at = favourite_at WHERE favorite_at = 0 AND favourite_at > 0;
+			ALTER TABLE items DROP COLUMN favourite_at`); err != nil {
+			return err
+		}
+	case british:
+		if _, err := db.Exec(`DROP INDEX IF EXISTS items_favourite;
+			ALTER TABLE items RENAME COLUMN favourite_at TO favorite_at`); err != nil {
+			return err
+		}
+	case !favorite:
+		if _, err := db.Exec(`ALTER TABLE items ADD COLUMN favorite_at INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return err
 		}
 	}
 	if err := autoincrementItems(db); err != nil {
 		return err
 	}
-	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS items_favourite ON items (favourite_at) WHERE favourite_at > 0`); err != nil {
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS items_favorite ON items (favorite_at)
+		WHERE favorite_at > 0`); err != nil {
 		return err
 	}
 	// The feeds' counts are only as good as their triggers and the window's start: a database without them, or with
@@ -286,7 +302,7 @@ func migrate(db *sql.DB) error {
 }
 
 // linkRule makes one article per link in a feed, as some feeds give one article several guids (BBC: …#2, …#8).
-// Copies stored before that rule go, once: the oldest stays, read if any copy was, and a favourite if any copy was.
+// Copies stored before that rule go, once: the oldest stays, read if any copy was, and a favorite if any copy was.
 func linkRule(db *sql.DB) error {
 	var has bool
 	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'index' AND name = 'items_feed_link'`).
@@ -300,10 +316,10 @@ func linkRule(db *sql.DB) error {
 	defer tx.Rollback()
 	if _, err := tx.Exec(`UPDATE items SET read = 1 WHERE read = 0 AND EXISTS
 			(SELECT 1 FROM items d WHERE d.feed_id = items.feed_id AND d.link = items.link AND d.read = 1);
-		UPDATE items SET favourite_at =
-			(SELECT MAX(d.favourite_at) FROM items d WHERE d.feed_id = items.feed_id AND d.link = items.link)
-		WHERE favourite_at = 0 AND EXISTS
-			(SELECT 1 FROM items d WHERE d.feed_id = items.feed_id AND d.link = items.link AND d.favourite_at > 0);
+		UPDATE items SET favorite_at =
+			(SELECT MAX(d.favorite_at) FROM items d WHERE d.feed_id = items.feed_id AND d.link = items.link)
+		WHERE favorite_at = 0 AND EXISTS
+			(SELECT 1 FROM items d WHERE d.feed_id = items.feed_id AND d.link = items.link AND d.favorite_at > 0);
 		DELETE FROM items WHERE id NOT IN (SELECT MIN(id) FROM items GROUP BY feed_id, link);
 		CREATE UNIQUE INDEX items_feed_link ON items (feed_id, link);`); err != nil {
 		return err
@@ -391,7 +407,7 @@ func autoincrementItems(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	const cols = `id, feed_id, guid, title, link, summary, image, published, read, favourite_at`
+	const cols = `id, feed_id, guid, title, link, summary, image, published, read, favorite_at`
 	if _, err := tx.Exec(`CREATE TABLE items_new (` + itemsTable + `);
 		INSERT INTO items_new (` + cols + `) SELECT ` + cols + ` FROM items;
 		DROP TABLE items;
@@ -442,7 +458,7 @@ func (s *store) close() error {
 	return s.db.Close()
 }
 
-// folderID returns the id of the folder with this name, however it's capitalised, creating it if needed; an empty
+// folderID returns the id of the folder with this name, however it's capitalized, creating it if needed; an empty
 // name means no folder. The transaction holds the one write connection, so two requests can't both create it.
 func (s *store) folderID(name string) (sql.NullInt64, error) {
 	var id sql.NullInt64
@@ -585,9 +601,11 @@ func isUnique(err error) bool {
 	return errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
 
-func (s *store) dueFeeds(now, folder int64) ([]feed, error) {
+// dueFeeds are the feeds due by now, of folder or every folder for 0, and only the failing ones with failing.
+func (s *store) dueFeeds(now, folder int64, failing bool) ([]feed, error) {
 	rows, err := s.ro.Query(`SELECT `+feedColumns+` FROM feeds
-		WHERE next_check <= ?1 AND (?2 = 0 OR folder_id = ?2) ORDER BY next_check`, now, folder)
+		WHERE next_check <= ?1 AND (?2 = 0 OR folder_id = ?2) AND (NOT ?3 OR errors > 0) ORDER BY next_check`,
+		now, folder, failing)
 	if err != nil {
 		return nil, err
 	}
@@ -672,9 +690,9 @@ func (s *store) hasItem(feedID int64, guid, link string) bool {
 const shownInAll = `f.folder_id IS NULL OR f.folder_id NOT IN (SELECT id FROM folders WHERE in_all = 0)`
 
 // from is the FROM and WHERE of a scope's article queries, items i and their feeds f, with the folder or feed for
-// ?1 (0 for All and Favourites, which have no ?1), or a search's query. Each kind of page has its own, so SQLite picks the index that
-// suits it: All walks items_newest; a folder or a feed starts from its feeds' items_feed_newest; Favourites from
-// its few in items_favourite, which SQLite has to be told, as it would rather walk items_newest.
+// ?1 (0 for All and Favorites, which have no ?1), or a search's query. Each kind of page has its own, so SQLite picks
+// the index that suits it: All walks items_newest; a folder or a feed starts from its feeds' items_feed_newest;
+// Favorites from its few in items_favorite, which SQLite has to be told, as it would rather walk items_newest.
 func (sc scope) from() (string, any) {
 	const join = ` JOIN feeds f ON f.id = i.feed_id WHERE `
 	if sc.search != "" { // the index's finds, newest first as anywhere; a folder by its id, a number
@@ -693,8 +711,8 @@ func (sc scope) from() (string, any) {
 		unread = ` AND i.read = 0 AND i.published > (SELECT at FROM unread_since)`
 	}
 	switch {
-	case sc.favourites:
-		return `items i INDEXED BY items_favourite` + join + `i.favourite_at > 0` + unread, 0
+	case sc.favorites:
+		return `items i INDEXED BY items_favorite` + join + `i.favorite_at > 0` + unread, 0
 	case sc.feed > 0:
 		return feedItems + join + `i.feed_id = ?1` + unread, sc.feed
 	case sc.folder > 0:
@@ -708,7 +726,7 @@ func (sc scope) from() (string, any) {
 // takes them by their ids, as SQLite would rather walk an index in the page's order. With from's unread ones
 // (read = 0) it makes two parts that never share an item: the article queries join them.
 func (sc scope) keptFrom() string {
-	if !sc.unread || len(sc.kept) == 0 || sc.favourites || sc.search != "" {
+	if !sc.unread || len(sc.kept) == 0 || sc.favorites || sc.search != "" {
 		return ""
 	}
 	ids := make([]string, len(sc.kept))
@@ -731,7 +749,7 @@ func (sc scope) keptFrom() string {
 // skips one.
 func articlesQuery(sc scope) (string, any) {
 	from, id := sc.from()
-	const cols = `SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.image, i.published, i.read, i.favourite_at > 0
+	const cols = `SELECT i.id, i.feed_id, f.title, i.title, i.summary, i.image, i.published, i.read, i.favorite_at > 0
 		FROM `
 	const before = ` AND (i.published < ?2 OR (i.published = ?2 AND i.id < ?3))`
 	if kept := sc.keptFrom(); kept != "" {
@@ -751,7 +769,7 @@ func (s *store) articles(sc scope, beforePub, beforeID int64, limit int) ([]card
 	var cs []card
 	for rows.Next() {
 		var c card
-		err := rows.Scan(&c.ID, &c.FeedID, &c.Feed, &c.Title, &c.Summary, &c.Image, &c.Published, &c.Read, &c.Favourite)
+		err := rows.Scan(&c.ID, &c.FeedID, &c.Feed, &c.Title, &c.Summary, &c.Image, &c.Published, &c.Read, &c.Favorite)
 		if err != nil {
 			return nil, err
 		}
@@ -761,7 +779,7 @@ func (s *store) articles(sc scope, beforePub, beforeID int64, limit int) ([]card
 }
 
 // counts counts a scope's items and the unread ones among them in the window, as sums of its feeds' counts from
-// folders; only Favourites count their own, from their index. A scope that lists only those unread ones has only
+// folders; only Favorites count their own, from their index. A scope that lists only those unread ones has only
 // them. A search counts what it finds, and no unread ones: its heading has no count.
 func (s *store) counts(sc scope, fs []folder, ns []feedName) (all, unread int, err error) {
 	if sc.search != "" { // from the index alone, unless a folder needs the feeds
@@ -773,9 +791,9 @@ func (s *store) counts(sc scope, fs []folder, ns []feedName) (all, unread int, e
 		err = s.ro.QueryRow(q, sc.search).Scan(&all)
 		return all, 0, err
 	}
-	if sc.favourites {
+	if sc.favorites {
 		err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(read = 0 AND published > (SELECT at FROM unread_since)), 0)
-			FROM items WHERE favourite_at > 0`).Scan(&all, &unread)
+			FROM items WHERE favorite_at > 0`).Scan(&all, &unread)
 	} else {
 		out := make(map[int64]bool) // the folders left out of All
 		for _, f := range fs {
@@ -784,7 +802,8 @@ func (s *store) counts(sc scope, fs []folder, ns []feedName) (all, unread int, e
 			}
 		}
 		for _, n := range ns {
-			if sc.feed > 0 && n.ID != sc.feed || sc.folder > 0 && n.FolderID != sc.folder || sc.feed+sc.folder == 0 && out[n.FolderID] {
+			if sc.feed > 0 && n.ID != sc.feed || sc.folder > 0 && n.FolderID != sc.folder ||
+				sc.feed+sc.folder == 0 && out[n.FolderID] {
 				continue
 			}
 			all, unread = all+n.All, unread+n.Unread
@@ -952,11 +971,16 @@ func (s *store) feedList(id int64) ([]feedRow, error) {
 	return fs, rows.Err()
 }
 
-// feedTotals counts every feed, every unread article in the window, in All or not, and the feeds whose last check
-// failed.
+// feedTotals counts every feed, every unread article in the window, in All or not, the read ones of that window, and
+// the feeds whose last check failed. The read ones are the window's articles less its unread: the feeds keep their
+// unread counts themselves, and the window's articles are counted from the newest-first index alone, so no article
+// is read for it. One statement, so the two agree.
 func (s *store) feedTotals() (t totals, err error) {
-	err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(unread), 0), COALESCE(SUM(errors > 0), 0) FROM feeds`).
-		Scan(&t.Feeds, &t.Unread, &t.Failing)
+	var window int
+	err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(unread), 0), COALESCE(SUM(errors > 0), 0),
+		(SELECT COUNT(*) FROM items WHERE published > (SELECT at FROM unread_since)) FROM feeds`).
+		Scan(&t.Feeds, &t.Unread, &t.Failing, &window)
+	t.Read = max(0, window-t.Unread)
 	return t, err
 }
 
@@ -965,6 +989,30 @@ func (s *store) feedTotals() (t totals, err error) {
 func (s *store) refreshFolder(folder int64) error {
 	_, err := s.db.Exec(`UPDATE feeds SET next_check = 0 WHERE errors = 0 AND (?1 = 0 OR folder_id = ?1)`, folder)
 	return err
+}
+
+// dueFailing makes every failing feed due now (Settings › Check failing feeds).
+func (s *store) dueFailing() error {
+	_, err := s.db.Exec(`UPDATE feeds SET next_check = 0 WHERE errors > 0`)
+	return err
+}
+
+// dueAgain makes feeds due now, those that had no answer while Courant's internet was down, once it's back: each by
+// its id, while it keeps the next check given, so one checked since keeps that check's. It says how many.
+func (s *store) dueAgain(next map[int64]int64) (int64, error) {
+	if len(next) == 0 {
+		return 0, nil
+	}
+	args := make([]any, 0, 2*len(next))
+	for id, at := range next {
+		args = append(args, id, at)
+	}
+	res, err := s.db.Exec(`UPDATE feeds SET next_check = 0 WHERE (id, next_check) IN (VALUES (?, ?)`+
+		strings.Repeat(", (?, ?)", len(next)-1)+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // itemLink is one item's article address, without marking it read.
@@ -979,18 +1027,18 @@ func (s *store) itemImage(id int64) (image string, err error) {
 	return image, err
 }
 
-// prune deletes items published before a unix time, read or not, but not the favourites.
+// prune deletes items published before a unix time, read or not, but not the favorites.
 func (s *store) prune(before int64) error {
-	_, err := s.db.Exec(`DELETE FROM items WHERE published < ? AND favourite_at = 0`, before)
+	_, err := s.db.Exec(`DELETE FROM items WHERE published < ? AND favorite_at = 0`, before)
 	return err
 }
 
-// setFavourite makes an item one of the favourites, or takes it out again.
-func (s *store) setFavourite(id int64, on bool) error {
+// setFavorite makes an item one of the favorites, or takes it out again.
+func (s *store) setFavorite(id int64, on bool) error {
 	at := int64(0)
 	if on {
 		at = time.Now().Unix()
 	}
-	_, err := s.db.Exec(`UPDATE items SET favourite_at = ? WHERE id = ?`, at, id)
+	_, err := s.db.Exec(`UPDATE items SET favorite_at = ? WHERE id = ?`, at, id)
 	return err
 }

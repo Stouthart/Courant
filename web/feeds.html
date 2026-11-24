@@ -1,8 +1,9 @@
 {{define "feeds"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<div class="lead">{{template "home"}}<a class="icon desk" href="/settings" accesskey="," title="Settings · ⌃⌥," aria-label="Back to settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Feeds</span><span class="count">{{num (len .Feeds)}}</span></h1></div>
+<div class="lead">{{template "home"}}<a class="icon desk" href="/settings" title="Back to Settings" aria-label="Back to Settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Feeds</span><span class="count">{{num (len .Feeds)}}</span></h1></div>
+<div class="actions"><a class="icon phone" href="/settings" title="Close" aria-label="Back to Settings">{{template "i-close"}}</a><a class="phone shortcut" href="{{.SettingsLink}}" accesskey="," tabindex="-1">Settings</a></div>
 </div></header>
-<main class="cards">
+<main class="cards" id="main" tabindex="-1">
 {{template "notes" .}}
 <section class="section" id="add">
 <h2>Add a feed</h2>
@@ -11,8 +12,8 @@
 {{range .Choices}}<form method="post" action="/feeds/add"><input type="hidden" name="url" value="{{.URL}}"><input type="hidden" name="folder" value="{{$.Form.Folder}}"><input type="hidden" name="newfolder" value="{{$.Form.NewFolder}}"><button class="pill" title="{{.URL}}">{{or .Title .URL}}</button></form>
 {{end}}</div>
 {{end}}<form class="stack" method="post" action="/feeds/add">
-<input type="text" name="url" value="{{.Form.URL}}" placeholder="Feed or site address" aria-label="Feed or site address" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required>
-<div class="pair">{{template "folder-select" .}}<input type="text" name="newfolder" value="{{.Form.NewFolder}}" placeholder="or a new folder" aria-label="New folder"></div>
+<input type="text" name="url" value="{{.Form.URL}}" maxlength="2000" placeholder="Feed or site address" aria-label="Feed or site address" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+<div class="pair">{{template "folder-select" .}}<input type="text" name="newfolder" value="{{.Form.NewFolder}}" maxlength="100" placeholder="or a new folder" aria-label="New folder"></div>
 <button class="pill primary">Add</button>
 </form>
 </section>
@@ -27,7 +28,7 @@
 <a class="icon" href="/feeds/{{.ID}}" title="Edit" aria-label="Edit {{.Title}}">{{template "i-edit"}}</a>
 </div>
 {{end}}{{if .ID}}<div class="folder">
-<form class="inline grow" method="post" action="/folders/{{.ID}}/rename"><input type="text" name="name" value="{{.Name}}" aria-label="Folder name" required><button class="pill">Rename</button></form>
+<form class="inline grow" method="post" action="/folders/{{.ID}}/rename"><input type="text" name="name" value="{{.Name}}" maxlength="100" aria-label="Folder name" required><button class="pill">Rename</button></form>
 <form method="post" action="/folders/{{.ID}}/all"><input type="hidden" name="in" value="{{if .InAll}}0{{else}}1{{end}}"><button class="pill">{{if .InAll}}Hide from All{{else}}Show in All{{end}}</button></form>
 {{if .HasUnread}}<form method="post" action="/read-all"><input type="hidden" name="folder" value="{{.ID}}"><input type="hidden" name="max" value="{{$.MaxID}}"><input type="hidden" name="back" value="/feeds?msg=marked&amp;open={{.Key}}#{{.Key}}"><button class="pill">Mark as read</button></form>{{end}}
 </div>

@@ -1,15 +1,16 @@
 {{define "feed"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<div class="lead">{{template "home"}}<a class="icon desk" href="{{.Back}}" title="Feeds" aria-label="Back to feeds">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">{{.Edit.Title}}</span></h1></div>
+<div class="lead">{{template "home"}}<a class="icon desk" href="{{.Back}}" title="Back to Feeds" aria-label="Back to Feeds">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">{{.Edit.Title}}</span></h1></div>
+<div class="actions"><a class="icon phone" href="{{.Back}}" title="Close" aria-label="Back to Feeds">{{template "i-close"}}</a><a class="phone shortcut" href="{{.SettingsLink}}" accesskey="," tabindex="-1">Settings</a></div>
 </div></header>
-<main class="cards">
+<main class="cards" id="main" tabindex="-1">
 {{template "notes" .}}
 <section class="section">
 <h2>Feed</h2>
 <form class="stack" method="post" action="/feeds/{{.Edit.ID}}">
-<label class="field"><span>Name</span><input type="text" name="title" value="{{.Edit.Title}}" required></label>
-<div class="field"><span>Folder</span><div class="pair">{{template "folder-select" .}}<input type="text" name="newfolder" placeholder="or a new folder" aria-label="New folder"></div></div>
-<label class="field"><span>Feed address</span><input type="text" name="url" value="{{.Edit.URL}}" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+<label class="field"><span>Name</span><input type="text" name="title" value="{{.Edit.Title}}" maxlength="100" required></label>
+<div class="field"><span>Folder</span><div class="pair">{{template "folder-select" .}}<input type="text" name="newfolder" maxlength="100" placeholder="or a new folder" aria-label="New folder"></div></div>
+<label class="field"><span>Feed address</span><input type="text" name="url" value="{{.Edit.URL}}" maxlength="2000" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
 <button class="pill primary">Save</button>
 </form>
 </section>

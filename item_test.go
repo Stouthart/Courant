@@ -31,6 +31,9 @@ func TestClip(t *testing.T) {
 	if got, want := clip("one two three four", 12), "one two…"; got != want {
 		t.Errorf("clip = %q, want %q", got, want)
 	}
+	if got, want := clip("unbroken", 5), "unbr…"; got != want { // no word boundary: five characters, the ellipsis one
+		t.Errorf("clip = %q, want %q", got, want)
+	}
 	if got, want := clip("ééé ééé ééé", 6), "ééé…"; got != want { // counts characters, not bytes
 		t.Errorf("clip = %q, want %q", got, want)
 	}

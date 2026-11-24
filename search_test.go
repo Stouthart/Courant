@@ -191,11 +191,16 @@ func TestSearchPage(t *testing.T) {
 		return rec.Body.String()
 	}
 	page := get("/search", false)
-	if !strings.Contains(page, `<form class="find" method="get" action="/search" role="search">`) ||
-		!strings.Contains(page, " autofocus>") || !strings.Contains(page, `<option value="0">All folders</option>`) ||
-		strings.Contains(page, `class="chips"`) || strings.Contains(page, `class="empty"`) ||
+	if !strings.Contains(page, `<form class="find phone" method="get" action="/search" role="search">`) ||
+		strings.Count(page, " autofocus>") != 2 || strings.Count(page, `<option value="0">All folders</option>`) != 2 ||
+		strings.Contains(page, `class="chips`) || strings.Contains(page, `class="empty"`) ||
 		!strings.Contains(page, "› Search</title>") {
 		t.Error("the empty search page isn't the bar alone, focused, with All folders")
+	}
+	// The bar's copy for the sidebar: the articles' first row, right before them (.seek + .grid).
+	if !regexp.MustCompile(`</header>\n<form class="find seek desk" method="get" action="/search" role="search">[^§]*?</form>\n<main class="grid" id="main" tabindex="-1">`).
+		MatchString(page) {
+		t.Error("with the sidebar, the search bar isn't the first row of the articles")
 	}
 	if page := get("/search?q=synth", true); !strings.Contains(page, ">Synthtopia<") || !strings.Contains(page, ">Synth museum<") ||
 		!strings.Contains(page, `<span class="title">Search</span><span class="count">2 found</span></h1>`) ||

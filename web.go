@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"math"
@@ -27,9 +28,9 @@ var webFS embed.FS
 
 const (
 	pageSize = 60
-	// eagerImages are a page's first images, loaded at once, not lazily: a wide screen's first row, a tablet's first
-	// screen.
-	eagerImages = 4
+	// eagerImages are a page's first images, loaded at once, not lazily: a wide screen's first row (six cards at most
+	// beside the sidebar), a tablet's first screen.
+	eagerImages = 6
 	refreshWait = 20 * time.Second // how long Refresh waits for the pass before showing the page
 	csp         = "default-src 'self'; img-src * data:; script-src 'none'; base-uri 'none'; " +
 		"form-action 'self'; frame-ancestors 'none'"
@@ -40,6 +41,8 @@ type web struct {
 	f         *fetcher
 	bk        *backups
 	img       *imageCache // nil: the cards show their images from the sites
+	logo      *logoStore  // nil: no logo, and no Logo card in Settings
+	favicon   []byte      // the tab's icon, also at /favicon.ico
 	tpl       *template.Template
 	static    http.Handler
 	assetHash string // all static files' hash, in their addresses, so a new build's stylesheet or icon isn't cached
@@ -55,7 +58,7 @@ type page struct {
 	Path       string // where Refresh comes back to
 	Folder     int64
 	Feed       int64  // the one feed shown, or 0
-	Favourites bool   // the Favourites page
+	Favorites  bool   // the Favorites page
 	HideRead   bool   // the device hides read articles (Settings), and this page leaves them out
 	List       bool   // the device shows the articles as a list, not as cards (Settings, or the header's toggle)
 	FeedCount  int    // All's or a folder's feeds, which its heading counts; 0 elsewhere
@@ -63,7 +66,7 @@ type page struct {
 	Search     bool   // the search page; Folder is the folder it searches, 0 for all
 	Query      string // its words, as typed
 	Close      string // where its magnifier closes it to: the folder it searches, or All
-	NextChip   string // the chips either side of this page's, for the keys K and J (neighbours); "" for none
+	NextChip   string // the chips either side of this page's, for the keys K and J (neighbors); "" for none
 	PrevChip   string
 	Here       string // this page's address, with its cursor, for the hearts on its cards to come back to
 	Folders    []folder
@@ -89,7 +92,13 @@ type page struct {
 	Open       string     // the group to show open, from ?open=
 	Back       string     // where an edit page's back arrow goes, or the page a search was opened on
 	Totals     totals     // the Settings page's Feeds card
+	Checking   bool       // and its Check failing feeds, its pass waiting or running
 	Cache      *cacheInfo // and its Images card; nil without a cache
+	LogoCard   bool       // and its Logo card, while there's a place for the logo
+	LogoV      string     // the logo's address, shown or not; "" for none
+	LogoOn     bool       // it shows on this device
+	LogoIs     string     // its type and size
+	Logo       string     // the logo's address while it shows in the sidebar; "" for none
 	Failing    int        // the feeds whose last check failed: the gear and the sidebar's Settings say so
 	Settings   bool       // Settings or a feeds page: the sidebar's Settings is the chosen row, no folder is
 }
@@ -108,7 +117,7 @@ func (p page) SettingsLink() string {
 }
 
 // side reads what the sidebar and the chips show, on every page: the folders with their unread counts, All's, and
-// the feeds failing, which turn the way to Settings to the warning colour. The feeds come back too, which the
+// the feeds failing, which turn the way to Settings to the warning color. The feeds come back too, which the
 // article pages go on with.
 func (w *web) side(p *page) ([]feedName, error) {
 	fs, names, total, err := w.st.folders()
@@ -146,25 +155,32 @@ func newWeb(st *store, f *fetcher, bk *backups) *web {
 	}); err != nil {
 		panic(err)
 	}
-	return &web{st: st, f: f, bk: bk, tpl: tpl, static: http.FileServerFS(static),
+	favicon, err := fs.ReadFile(static, "favicon.png")
+	if err != nil {
+		panic(err)
+	}
+	return &web{st: st, f: f, bk: bk, tpl: tpl, static: http.FileServerFS(static), favicon: favicon,
 		assetHash: fmt.Sprintf("%08x", h.Sum32())}
 }
 
 func (w *web) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", w.index)
-	mux.HandleFunc("GET /favourites", w.index)
+	mux.HandleFunc("GET /favorites", w.index)
+	mux.HandleFunc("GET /favourites", movedToFavorites) // the address before the US spelling: bookmarks
+	mux.HandleFunc("POST /favourites/{id}", w.favorite) // a heart on a page still open from before it, taken as it is
 	mux.HandleFunc("GET /search", w.index)
 	mux.HandleFunc("GET /{slug}", w.index)        // a folder; the fixed paths below are more specific and win
 	mux.HandleFunc("GET /{slug}/{feed}", w.index) // one feed of a folder, or of /all for a feed in none
 	mux.HandleFunc("GET /read/{id}", w.read)
 	mux.HandleFunc("POST /read-all", w.readAll)
-	mux.HandleFunc("POST /favourites/{id}", w.favourite)
+	mux.HandleFunc("POST /favorites/{id}", w.favorite)
 	mux.HandleFunc("POST /refresh", w.refresh)
 	mux.HandleFunc("GET /feeds", w.feeds)
 	mux.HandleFunc("GET /feeds.opml", w.exportFeeds)
 	mux.HandleFunc("POST /feeds/add", w.addFeed)
 	mux.HandleFunc("POST /feeds/import", w.importFeeds)
+	mux.HandleFunc("POST /feeds/check-failing", w.checkFailing)
 	mux.HandleFunc("GET /feeds/{id}", w.editFeed)
 	mux.HandleFunc("POST /feeds/{id}", w.saveFeed)
 	mux.HandleFunc("POST /feeds/{id}/check", w.checkFeed)
@@ -176,9 +192,15 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("POST /settings/read", w.setRead)
 	mux.HandleFunc("POST /settings/view", w.setView)
 	mux.HandleFunc("POST /settings/images", w.setImages)
+	if w.logo != nil {
+		mux.HandleFunc("POST /settings/logo", w.uploadLogo)
+		mux.HandleFunc("POST /settings/logo/show", w.showLogo)
+		mux.HandleFunc("POST /settings/logo/remove", w.removeLogo)
+		mux.HandleFunc("GET /logo", w.serveLogo)
+	}
 	mux.Handle("GET /img/{id}/{key}", w.img) // without the cache, every address there is a 404
 	// One level of files: /static/{file} is more specific than /{slug}/{feed}, where a /static/ prefix would clash.
-	mux.Handle("GET /static/{file}", http.StripPrefix("/static", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	files := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		// An address carrying the static files' hash may be kept for good: the next build's has another. The
 		// manifest and the icons it names have none, so a browser keeps them a day.
 		if r.URL.Query().Get("v") == w.assetHash {
@@ -187,19 +209,70 @@ func (w *web) routes() http.Handler {
 			rw.Header().Set("Cache-Control", "public, max-age=86400")
 		}
 		w.static.ServeHTTP(rw, r) // a missing file stays a 404: an image or stylesheet shouldn't get a page
-	})))
+	})
+	mux.Handle("GET /static/{file}", http.StripPrefix("/static", files))
+	// The tab's icon where a browser looks for it first, as Safari does for its tabs, before the page names it: the
+	// same PNG. Without it, that address went on to All, and Safari showed a letter.
+	mux.HandleFunc("GET /favicon.ico", func(rw http.ResponseWriter, r *http.Request) {
+		hd := rw.Header()
+		hd.Set("Content-Type", "image/png")
+		hd.Set("Cache-Control", "public, max-age=86400")
+		hd.Set("ETag", `"`+w.assetHash+`"`) // so asking whether it changed gets a 304
+		http.ServeContent(rw, r, "", time.Time{}, bytes.NewReader(w.favicon))
+	})
 	mux.HandleFunc("GET /", home) // any other address
-	return http.NewCrossOriginProtection().Handler(headers(gzipped(mux)))
+	// The security headers on every answer, a refused cross-site post's too.
+	return headers(http.NewCrossOriginProtection().Handler(smallForms(gzipped(mux), "/feeds/import", "/settings/logo")))
 }
 
-// headers adds the security headers every response gets: no scripts at all, and no referrer to the sites; over
-// HTTPS, HSTS: the browser keeps to HTTPS for Courant's name for a year, its other names aside.
+// maxForm is the most a form other than an upload may send: far more than any of them does.
+const maxForm = 64 << 10
+
+// smallForms reads every posted form but an upload whole before its handler does, 64 KB at most: FormValue would read
+// a post of any size (a file part in it even onto the disk, which on the router is its memory) and leave out what it
+// couldn't parse. A form too large is refused (413), and one that isn't well-formed (400); the uploads keep their own
+// limits.
+func smallForms(h http.Handler, uploads ...string) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && !slices.Contains(uploads, r.URL.Path) {
+			r.Body = http.MaxBytesReader(rw, r.Body, maxForm)
+			// A plain form first: ParseMultipartForm alone would drop its error for ErrNotMultipart. Then the rest of
+			// the body, which the multipart parser leaves after the closing boundary: the whole of it counts.
+			err := r.ParseForm()
+			if err == nil {
+				if err = r.ParseMultipartForm(maxForm); errors.Is(err, http.ErrNotMultipart) {
+					err = nil
+				}
+			}
+			if err == nil {
+				_, err = io.Copy(io.Discard, r.Body)
+			}
+			var tooLarge *http.MaxBytesError
+			switch {
+			case errors.As(err, &tooLarge):
+				http.Error(rw, "That form is too large.", http.StatusRequestEntityTooLarge)
+				return
+			case err != nil:
+				http.Error(rw, "Bad form.", http.StatusBadRequest)
+				return
+			}
+		}
+		h.ServeHTTP(rw, r)
+	})
+}
+
+// headers adds the security headers every response gets: no scripts at all, no referrer to the sites, and Courant's
+// pages, images and files for its own pages alone: another site can't embed them, or keep a hold on a page it opened
+// (Cross-Origin-Resource-Policy, Cross-Origin-Opener-Policy). Over HTTPS, HSTS: the browser keeps to HTTPS for
+// Courant's name for a year, its other names aside.
 func headers(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		hd := rw.Header()
 		hd.Set("Content-Security-Policy", csp)
 		hd.Set("Referrer-Policy", "no-referrer")
 		hd.Set("X-Content-Type-Options", "nosniff")
+		hd.Set("Cross-Origin-Resource-Policy", "same-origin")
+		hd.Set("Cross-Origin-Opener-Policy", "same-origin")
 		if r.TLS != nil { // over HTTPS only: a browser ignores it over HTTP, and a test copy on HTTP mustn't set it
 			hd.Set("Strict-Transport-Security", "max-age=31536000")
 		}
@@ -230,8 +303,8 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	p.Here = r.URL.RequestURI()
 
 	var sc scope
-	if r.URL.Path == "/favourites" {
-		sc.favourites, p.Favourites, p.Title, p.Path = true, true, "Favourites", "/favourites"
+	if r.URL.Path == "/favorites" {
+		sc.favorites, p.Favorites, p.Title, p.Path = true, true, "Favorites", "/favorites"
 	} else if r.URL.Path == "/search" {
 		// Its words and folder in the address, so Back and a bookmark keep them; a folder that's gone, or a number
 		// that isn't one, searches them all.
@@ -314,11 +387,11 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !p.Search { // a search isn't one of the folders: J and K are for the folders' own pages
-		p.NextChip, p.PrevChip = neighbours(p.Folders, p.Folder, p.Favourites)
+		p.NextChip, p.PrevChip = neighbors(p.Folders, p.Folder, p.Favorites)
 	}
 	// All's and a folder's heading says how many feeds it has, as its row in the sidebar or its chip has the unread
 	// count: a folder its own, All those whose articles it lists (in no folder, or in one that isn't left out of All).
-	if !p.Search && !p.Favourites && p.Feed == 0 {
+	if !p.Search && !p.Favorites && p.Feed == 0 {
 		inAll := map[int64]bool{0: true}
 		for _, fo := range p.Folders {
 			inAll[fo.ID] = fo.InAll
@@ -329,9 +402,9 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// A device that hides read articles has them left out of every page but Favourites, where nearly all are read,
+	// A device that hides read articles has them left out of every page but Favorites, where nearly all are read,
 	// and a search, which looks for read ones too.
-	sc.unread = !sc.favourites && !p.Search && hideRead(r)
+	sc.unread = !sc.favorites && !p.Search && hideRead(r)
 	p.HideRead = sc.unread
 	if ids := keptOn(rw, r, p.Path); sc.unread { // the ones just opened from here stay, for their hearts
 		sc.kept = ids
@@ -406,12 +479,12 @@ func manyFinds(finds int, ns []feedName) bool {
 	return finds*finds > 4*all
 }
 
-// neighbours are the addresses of the chips either side of the current one, for the keys K and J, as they sit on the
+// neighbors are the addresses of the chips either side of the current one, for the keys K and J, as they sit on the
 // keyboard (J the one to the left): All, then the folders as they line up, the folder of a feed's page counting as its
-// own; from Favourites, before All, All is next. "" past either end.
-func neighbours(fs []folder, id int64, favourites bool) (next, prev string) {
+// own; from Favorites, before All, All is next. "" past either end.
+func neighbors(fs []folder, id int64, favorites bool) (next, prev string) {
 	i := 0 // All's place
-	if favourites {
+	if favorites {
 		i = -1
 	} else if id > 0 {
 		i = slices.IndexFunc(fs, func(f folder) bool { return f.ID == id }) + 1
@@ -441,16 +514,16 @@ func pageAt(path string, pub, id int64) string {
 	return fmt.Sprintf("%s%sbefore=%d-%d", path, sep, pub, id)
 }
 
-// favourite makes an article one of the favourites (on=1) or takes it out (on=0), then shows the page it was on, at
+// favorite makes an article one of the favorites (on=1) or takes it out (on=0), then shows the page it was on, at
 // its card.
-func (w *web) favourite(rw http.ResponseWriter, r *http.Request) {
+func (w *web) favorite(rw http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	on := r.FormValue("on")
 	if !ok || on != "0" && on != "1" {
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
 	}
-	if err := w.st.setFavourite(id, on == "1"); err != nil {
+	if err := w.st.setFavorite(id, on == "1"); err != nil {
 		w.fail(rw, err)
 		return
 	}
@@ -519,8 +592,8 @@ func (w *web) readAll(rw http.ResponseWriter, r *http.Request) {
 }
 
 // refresh checks the feeds of the folder the page is in: a folder's, the folder of a feed's page, the folder a search
-// is in; every folder's on All, Favourites, a search of all folders, and a feed in no folder (no folder field). It
-// lets go of the read articles a page kept on show (kept).
+// is in; every folder's on All, a search of all folders, and a feed in no folder (no folder field). Favorites has
+// no Refresh: it lists what you kept. It lets go of the read articles a page kept on show (kept).
 func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 	folder, err := strconv.ParseInt(cmp.Or(r.FormValue("folder"), "0"), 10, 64)
 	if err != nil || folder < 0 {
@@ -538,20 +611,35 @@ func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 }
 
 // totals are what the Settings page's Feeds card counts, which no other page adds up: every feed, every unread
-// article (All leaves out the folders kept out of it), and the failing feeds.
-type totals struct{ Feeds, Unread, Failing int }
+// article (All leaves out the folders kept out of it) and the read ones of the same window, and the failing feeds.
+type totals struct{ Feeds, Unread, Read, Failing int }
 
 // settings is the Settings page: the way to Feeds (from two columns up, as on a phone there's none), with the
-// totals, Read articles, Images with the cache's size, and Appearance.
+// totals, View, Read articles, Images with the cache's size, and Appearance.
 func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
 	p := page{Title: "Settings", Path: "/settings", HideRead: hideRead(r), SiteImages: siteImages(r), Cache: w.img.info(),
 		List: listView(r), Settings: true, Here: r.URL.RequestURI(), Back: "/"}
 	if r.URL.Query().Has("back") { // the page Settings was opened from, which closing it goes back to
 		p.Back = back(r)
 	}
+	if q := r.URL.Query(); q.Has("err") { // what went wrong with the logo, said once: its forms come back without it
+		p.Err = logoErrs[q.Get("err")]
+		q.Del("err")
+		p.Here = "/settings"
+		if len(q) > 0 {
+			p.Here += "?" + q.Encode()
+		}
+	}
+	if w.logo != nil {
+		p.LogoCard = true
+		if s := w.logo.get(); s.File != "" {
+			p.LogoV, p.LogoOn, p.LogoIs = "/logo?v="+s.V, !logoHidden(r), logoKind(s)
+		}
+	}
 	_, err := w.side(&p)
 	if err == nil {
 		p.Totals, err = w.st.feedTotals()
+		p.Checking = p.Totals.Failing > 0 && w.f.checkingFailing()
 	}
 	if err != nil {
 		w.fail(rw, err)
@@ -676,7 +764,7 @@ func keptKey(path string) string {
 }
 
 // keptOn is what the list at path keeps on show of the articles opened from it (kept). Going to another list, another
-// folder or feed, All, Favourites or a search, lets them go; another page of the same list doesn't, and neither does
+// folder or feed, All, Favorites or a search, lets them go; another page of the same list doesn't, and neither does
 // a request no one made by going there (navigation), such as a prefetch.
 func keptOn(rw http.ResponseWriter, r *http.Request, path string) []int64 {
 	list, ids := kept(r)
@@ -726,10 +814,21 @@ func theme(r *http.Request) string {
 	return ""
 }
 
-// reserved are the first path segments Courant uses itself, so no folder gets one as its address.
+// movedToFavorites sends the Favorites' address before the US spelling, /favourites, on to /favorites, with its
+// query: for good (308).
+func movedToFavorites(rw http.ResponseWriter, r *http.Request) {
+	to := "/favorites"
+	if r.URL.RawQuery != "" {
+		to += "?" + r.URL.RawQuery
+	}
+	http.Redirect(rw, r, to, http.StatusPermanentRedirect)
+}
+
+// reserved are the first path segments Courant uses itself, so no folder gets one as its address; favourites is the
+// Favorites' address before the US spelling, which still leads there.
 var reserved = map[string]bool{
-	"all": true, "favourites": true, "feeds": true, "folders": true, "read": true, "read-all": true, "refresh": true, "search": true, "settings": true,
-	"img": true, "static": true,
+	"all": true, "favorites": true, "favourites": true, "feeds": true, "folders": true, "img": true, "logo": true,
+	"read": true, "read-all": true, "refresh": true, "search": true, "settings": true, "static": true,
 }
 
 // slug turns a folder name into its address: lower case, words joined by '-', so "Science & Tech" is science-tech.
@@ -822,6 +921,11 @@ func back(r *http.Request) string {
 
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, p page) {
 	p.V, p.Theme = w.assetHash, theme(r)
+	if w.logo != nil && !logoHidden(r) { // the sidebar's logo, unless this device hides it
+		if s := w.logo.get(); s.File != "" {
+			p.Logo = "/logo?v=" + s.V
+		}
+	}
 	var buf bytes.Buffer
 	if err := w.tpl.ExecuteTemplate(&buf, name, p); err != nil {
 		w.fail(rw, err)
@@ -852,7 +956,7 @@ func age(unix int64) string {
 	case d < 7*24*time.Hour:
 		return fmt.Sprintf("%dd", d/(24*time.Hour))
 	}
-	return time.Unix(unix, 0).Format("2 Jan")
+	return time.Unix(unix, 0).Format("Jan 2")
 }
 
 // ago is age as a phrase: just now, 5m ago, a date.
