@@ -46,8 +46,8 @@ var logoName = regexp.MustCompile(`^logo(-[0-9a-f]{16})?\.(png|jpg|webp|svg)$`)
 // logoErrs are what went wrong with an upload or a Remove, by the code its redirect to Settings carries as ?err=…, so
 // a reload doesn't send the file again.
 var logoErrs = map[string]string{
-	"none": "No logo came with the form, or it's bigger than 2 MB.",
-	"big":  "The logo is bigger than 2 MB.",
+	"none": "No logo came with the form.",
+	"big":  "That file is too large (over 2 MB).",
 	"type": "That isn't a PNG, JPEG, WebP or SVG.",
 	"save": "The logo couldn't be saved; the log says why.",
 	"gone": "The logo couldn't be removed; the log says why.",
@@ -437,7 +437,10 @@ func logoBack(r *http.Request, code string) string {
 func (w *web) uploadLogo(rw http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(rw, r.Body, maxLogo+(64<<10)) // the form around it
 	f, _, err := r.FormFile("logo")
-	if err != nil {
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) { // too big by far: the form itself was cut
+		http.Redirect(rw, r, logoBack(r, "big"), http.StatusSeeOther)
+		return
+	} else if err != nil {
 		http.Redirect(rw, r, logoBack(r, "none"), http.StatusSeeOther)
 		return
 	}

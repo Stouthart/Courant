@@ -6,7 +6,7 @@
 <main class="cards" id="main" tabindex="-1">
 <section class="section">
 <div class="head"><h2>Feeds</h2>{{with .Totals}}{{with .Failing}}<span class="err">{{.}} failing</span>{{end}}<span class="meta">{{num .Feeds}} {{if eq .Feeds 1}}feed{{else}}feeds{{end}} · {{num .Unread}} unread · {{num .Read}} read</span>{{end}}</div>
-<p class="meta wide">Add, move and check your feeds, and import or export them as OPML.</p>
+<p class="meta wide">Add, move and check your feeds, and import or export them as OPML, and your favorites as RSS.</p>
 {{/* While feeds fail: all of them checked again at once, as after an outage (Courant does that itself once its
    internet is back, when three sites or more had no answer), on a phone too, which has no Manage feeds. */}}
 <div class="inline"><a class="pill primary wide" href="/feeds">Manage feeds</a>
@@ -27,6 +27,14 @@
 <form class="segs" method="post" action="/settings/read" aria-labelledby="read"><input type="hidden" name="back" value="{{.Here}}">
 <button class="seg{{if .HideRead}} on{{end}}" name="read" value="hide" aria-pressed="{{.HideRead}}">Hide</button>
 <button class="seg{{if not .HideRead}} on{{end}}" name="read" value="show" aria-pressed="{{not .HideRead}}">Show</button>
+</form>
+</section>
+<section class="section">
+<h2 id="open">Open articles</h2>
+<p class="meta">Each in a tab of its own, with the list staying where it was, or in the tab you're reading in, on this device.</p>
+<form class="segs" method="post" action="/settings/open" aria-labelledby="open"><input type="hidden" name="back" value="{{.Here}}">
+<button class="seg{{if .NewTab}} on{{end}}" name="open" value="tab" aria-pressed="{{.NewTab}}">New tab</button>
+<button class="seg{{if not .NewTab}} on{{end}}" name="open" value="same" aria-pressed="{{not .NewTab}}">Same tab</button>
 </form>
 </section>
 {{with .Cache}}<section class="section">
@@ -77,6 +85,6 @@
 <dt>⌃⌥,</dt><dd>Settings, and again back where you were</dd>
 </dl>
 </section>
-<p class="copyright">Courant {{version}} · Copyright © 2026 Stouthart</p>
+{{/* The version only without the sidebar, which has it at its foot. */}}<p class="copyright"><span class="phone">Courant {{version}} · </span>Copyright © 2026 Stouthart</p>
 </main>
 {{template "bottom" .}}{{end}}

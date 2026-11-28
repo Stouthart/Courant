@@ -9,6 +9,7 @@
   --card: light-dark(#FAFAFD, #191A1B);
   --panel: light-dark(#F0F0F3, #202122);
   --divider: light-dark(#E2E2E5, #2A2B2C);
+  --head-line: var(--panel); /* under the header: the panels', a shade off the sidebar's ground, darker in light, lighter in dark */
   --text: light-dark(#202020, #BFBFBF);
   --text2: light-dark(#606060, #8C8C8C);
   --accent: light-dark(#0069CC, #297AA0);
@@ -101,9 +102,9 @@ form { margin: 0; }
   border-right: 1px solid transparent; /* no line: its ground sets it apart; the 1px kept, as --side counts it */
 }
 
-/* The sidebar's head and the header: no line under either, the sidebar's ground and the frosted header setting them
-   apart; the 1px kept, as --head counts it, so every height stays as it was. */
-.side-head, .bar { padding: var(--top) var(--r) 10px var(--pl); border-bottom: 1px solid transparent; }
+/* The sidebar's head and the header: a line under the header (--head-line, set with .bar below), which ends at the
+   sidebar; under the sidebar's head a line in its own ground, which doesn't show. --head counts the 1px. */
+.side-head, .bar { padding: var(--top) var(--r) 10px var(--pl); border-bottom: 1px solid var(--card); }
 
 .side-head {
   flex: none;
@@ -216,8 +217,25 @@ form { margin: 0; }
 
 .side-foot .txt { display: grid; min-width: 0; }
 
+/* Check failing feeds, at the end of Settings' row in the sidebar's foot while a feed fails: Refresh's icon in its
+   circle (.icon), in the warning color as the count beside it (.warn), also while it turns, from the press until
+   the page comes (.spin). It shows under the pointer or the keyboard, on a touch screen always, and lies over the
+   row's end; the rest stays Settings. */
+.warn.spin:active .i { color: var(--warning); }
+
+.side-foot { position: relative; }
+
+/* Its circle ends where the folders' counts do: the list's edge (1px) and a row's padding (16px) in from the foot's. */
+.again { position: absolute; top: var(--gap); right: calc(var(--gap) + 17px); height: 48px; display: flex; align-items: center; }
+
+@media (hover: hover) {
+  .again .icon { transition-property: color, background-color, opacity, visibility; }
+  .again .icon:not(:active) { visibility: hidden; opacity: 0; }
+  .side-foot:is(:hover, :focus-within) .again .icon { visibility: visible; opacity: 1; }
+}
+
 /* The header stays on screen: the trail, the icons, and without the sidebar the folder chips below them. */
-.bar { position: sticky; top: 0; z-index: 1; background: var(--bg); }
+.bar { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom-color: var(--head-line); }
 
 /* Safari's title bar (macOS 26 on, in the Dock too) shows the page scrolling under it, blurred, unless a fixed element
    at its edge is 90% of the window wide or more and over 10px high: then it's that element's background color,
@@ -461,8 +479,9 @@ input[type="file"]::file-selector-button {
 
 .chip span { color: var(--text2); }
 
-/* A chosen chip, and a chosen segment (Settings); a chip's count stays gray. */
-.chip.on, .seg.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); }
+/* A chosen chip; its count stays gray. A chosen segment (Settings) has the same wash and edge, as a pill on its row's
+   track (below). */
+.chip.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); }
 
 /* Favorites, the heart before All: a round chip with an icon in place of a name, an outline also while chosen, when
    it's green (below). */
@@ -666,7 +685,8 @@ input[type="file"]::file-selector-button {
   gap: 8px;
 }
 
-/* What the Feeds page comes back to: a folder (#folder-…), a feed (#feed-N) or the OPML card (#opml). */
+/* What the Feeds page comes back to: a folder (#folder-…), a feed (#feed-N), or the OPML or the Favorites card
+   (#opml, #favorites). */
 .group, .row, .section { scroll-margin-top: calc(var(--head) + var(--lead)); }
 
 /* A feed in its folder's card: a row under 1px of the page's ground (rather than a line, as in the List view), its
@@ -707,18 +727,37 @@ input[type="file"]::file-selector-button {
 
 .section > .head h2 { margin: 0; }
 
-.segs { display: flex; gap: 8px; }
+/* A row of choices is one track, as long as its choices, and the chosen one a pill on it, its round ends over the
+   track its neighbors share. The track is the row's own (::before), so it stays whole while a pill moves. Each choice
+   is three times as wide as it's tall (--seg), or a third of the row where that's less, as on a phone, so Appearance's
+   three always fit. */
+.segs { --seg: min(120px, 100% / 3); position: relative; display: flex; }
 
-/* Each a third of the row, the two gaps aside, as Appearance's three: a pair doesn't stretch across the card. */
-.seg {
-  flex: 0 0 calc((100% - 16px) / 3);
-  height: 40px; /* as tall as the pills */
-  padding: 0 6px;
-  border: 1.5px solid transparent;
+.segs::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(2 * var(--seg)); /* a pair's */
   border-radius: 20px;
   background: var(--panel);
+}
+
+.segs:has(.seg:nth-of-type(3))::before { width: calc(3 * var(--seg)); }
+
+.seg {
+  position: relative; /* over the track */
+  flex: 0 0 var(--seg);
+  height: 40px; /* as tall as the pills */
+  padding: 0 6px;
+  border-radius: 20px;
   font-size: 14px;
 }
+
+.seg.on { background: var(--chosen); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent-text); }
+
+/* A segment the keyboard is on: its ring over the pill beside it. How a pill moves to a new choice is Settings' own
+   (settings.css). */
+.seg:focus-visible { z-index: 1; }
 
 /* Settings' list of keys: the keys in a column of their own, what they do beside them. */
 .keys { display: grid; grid-template-columns: 8em 1fr; gap: 4px var(--gap); margin: 0; }
@@ -874,6 +913,9 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 }
 
 .note.err { color: var(--warning); }
+
+/* In a card (what an import did, on the Feeds page): its text alone, in line with the card's own, above the rest. */
+.section > .note { margin-bottom: 16px; padding: 0; border: 0; }
 
 /* With the sidebar: the name, the folders and Settings are there, so the trail starts with the page's own name (a
    feed's folder before a feed's), and the phone's parts go: the chips, the gear, the app's icon and Courant in the

@@ -15,21 +15,47 @@ import (
 )
 
 // TestFtsQuery checks what a search box's words become: beginnings, quoted phrases as typed (an unclosed quote
-// takes the rest), FTS operators and punctuation as plain text, and nothing for nothing searchable.
+// takes the rest), a minus before a word or a quote to leave it out, OR between two terms for either, anything else
+// (FTS's own operators, punctuation) as plain text, and nothing for nothing searchable.
 func TestFtsQuery(t *testing.T) {
 	for q, want := range map[string]string{
 		"synth":                  `"synth"*`,
-		"  synth   Eind ":        `"synth"* "Eind"*`,
-		`"new synth" eindhoven`:  `"new synth" "eindhoven"*`,
+		"  synth   Eind ":        `"synth"* AND "Eind"*`,
+		`"new synth" eindhoven`:  `"new synth" AND "eindhoven"*`,
 		`"new   synth`:           `"new synth"`,
-		`rain OR week NOT(x)`:    `"rain"* "OR"* "week"* "NOT(x)"*`,
-		`e-mail c++ 2026`:        `"e-mail"* "c++"* "2026"*`,
+		`rain AND week NOT(x)`:   `"rain"* AND "AND"* AND "week"* AND "NOT(x)"*`,
+		`e-mail c++ 2026`:        `"e-mail"* AND "c++"* AND "2026"*`,
 		`&& - " " ***`:           ``,
 		``:                       ``,
 		`één`:                    `"één"*`,
-		`a"b"c`:                  `"a"* "b" "c"*`,
-		`"synth" "" "  " synth*`: `"synth" "synth*"*`,
-		strings.Repeat("w ", 25): strings.TrimSpace(strings.Repeat(`"w"* `, searchWords)), // the first 20 words
+		`a"b"c`:                  `"a"* AND "b" AND "c"*`,
+		`"synth" "" "  " synth*`: `"synth" AND "synth*"*`,
+		strings.Repeat("w ", 25): strings.TrimSuffix(strings.Repeat(`"w"* AND `, searchWords), " AND "), // the first 20
+
+		`synth -roland`:                  `("synth"*) NOT ("roland"*)`,
+		`synth -"drum  machine" -x`:      `("synth"*) NOT ("drum machine" OR "x"*)`,
+		`-"drum machine" synth`:          `("synth"*) NOT ("drum machine")`,
+		`moog OR korg`:                   `("moog"* OR "korg"*)`,
+		`moog OR korg sequencer -review`: `(("moog"* OR "korg"*) AND "sequencer"*) NOT ("review"*)`,
+		`a OR "b c" OR d e`:              `("a"* OR "b c" OR "d"*) AND "e"*`,
+		`-roland`:                        ``, // nothing to find
+		`-roland -"x y"`:                 ``,
+		`synth - roland`:                 `"synth"* AND "roland"*`, // a minus on its own
+		`synth -"`:                       `"synth"*`,
+		`synth- "x"`:                     `"synth-"* AND "x"`,
+		`OR synth`:                       `"OR"* AND "synth"*`, // OR as a word: not between two terms to find
+		`synth OR`:                       `"synth"* AND "OR"*`,
+		`synth OR -korg`:                 `("synth"* AND "OR"*) NOT ("korg"*)`,
+		`synth or korg`:                  `"synth"* AND "or"* AND "korg"*`,
+		`synth OR OR korg`:               `("synth"* OR "OR"*) AND "korg"*`,
+		`"OR" synth`:                     `"OR" AND "synth"*`,
+
+		// The first 20 terms, an OR not counted: the last one keeps what it joins, and what follows is left out.
+		strings.Repeat("w ", 19) + "OR x y":    strings.Repeat(`"w"* AND `, 18) + `("w"* OR "x"*)`,
+		strings.Repeat("w ", 20) + "OR x":      strings.TrimSuffix(strings.Repeat(`"w"* AND `, 20), " AND "),
+		strings.Repeat("w OR ", 30):            "(" + strings.TrimSuffix(strings.Repeat(`"w"* OR `, 20), " OR ") + ")",
+		strings.Repeat("OR ", 60):              "(" + strings.TrimSuffix(strings.Repeat(`"OR"* OR `, 20), " OR ") + `) AND "OR"*`, // 40 at most
+		strings.Repeat("w ", 19) + `-"a b" -x`: "(" + strings.TrimSuffix(strings.Repeat(`"w"* AND `, 19), " AND ") + `) NOT ("a b")`,
 	} {
 		if got := ftsQuery(q); got != want {
 			t.Errorf("ftsQuery(%q) = %s, want %s", q, got, want)
@@ -98,6 +124,13 @@ func TestSearch(t *testing.T) {
 		{"een", 0, "Café culture"},
 		{"cafe", 0, "Café culture"},
 		{`"new synth"`, 0, "Synthtopia reviews a new synth"},
+		{"synth -museum", 0, "Synthtopia reviews a new synth"}, // without a word
+		{`eind -"synthesizer museum"`, 0, "Café culture"},      // without a phrase
+		{"rain OR cafe", 0, "Weather | Café culture"},          // either
+		{"rain OR cafe -week", 0, "Café culture"},
+		{"synth OR rain eind", 0, "Eindhoven news"}, // one of the first two, with the third
+		{"synth OR rain -eind -gear", 0, "Weather"},
+		{"SYNTH -gear", music.Int64, ""}, // in a folder too
 		{`"synth new"`, 0, ""},
 		{"ynth", 0, ""},    // beginnings only
 		{"rain OR", 0, ""}, // OR is a word to find, not an operator

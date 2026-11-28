@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,7 +15,8 @@ import (
 )
 
 // The feeds pages manage the subscriptions: add, edit, move, check and remove feeds, rename and remove folders,
-// export and import OPML. Every change that alters the feed list saves an OPML backup afterwards.
+// export and import OPML, and the favorites as RSS. Every change that alters the feed list saves an OPML backup
+// afterwards.
 
 // addForm is the Add form's input: an address, and a folder chosen or a new one named.
 type addForm struct {
@@ -43,6 +46,29 @@ func note(r *http.Request) string {
 		}
 		return fmt.Sprintf("Imported %d new feeds.", n)
 	}
+	if q.Get("msg") == "favorites" { // n new ones; those left out for their feed, and for having no address
+		n, err1 := strconv.Atoi(q.Get("n"))
+		skipped, err2 := strconv.Atoi(q.Get("skipped"))
+		nolink, err3 := strconv.Atoi(q.Get("nolink"))
+		if err1 != nil || err2 != nil || err3 != nil || n < 0 || skipped < 0 || nolink < 0 {
+			return ""
+		}
+		s := fmt.Sprintf("Imported %d new favorites.", n)
+		if n == 1 {
+			s = "Imported 1 new favorite."
+		}
+		switch skipped {
+		case 0:
+		case 1:
+			s += " 1 skipped: its feed isn't in Courant."
+		default:
+			s += fmt.Sprintf(" %d skipped: their feeds aren't in Courant.", skipped)
+		}
+		if nolink > 0 {
+			s += fmt.Sprintf(" %d skipped: no address to open.", nolink)
+		}
+		return s
+	}
 	return notes[q.Get("msg")]
 }
 
@@ -70,7 +96,7 @@ func groupKey(folderID int64) string {
 }
 
 // pageHere is a feeds page's own address, for Settings to come back to (SettingsLink): its path and query, as the
-// open folder, less the one-time note (msg, n), which would show again; after a post (an error shown on the page), its
+// open folder, less the one-time note (msg, n, skipped, nolink), which would show again; after a post (an error shown on the page), its
 // path alone, as the post's own address is no page.
 func pageHere(r *http.Request, path string) string {
 	if r.Method != http.MethodGet || r.URL.Path != path {
@@ -79,6 +105,8 @@ func pageHere(r *http.Request, path string) string {
 	q := r.URL.Query()
 	q.Del("msg")
 	q.Del("n")
+	q.Del("skipped")
+	q.Del("nolink")
 	if len(q) == 0 {
 		return path
 	}
@@ -90,6 +118,13 @@ func pageHere(r *http.Request, path string) string {
 func (w *web) feedsPage(r *http.Request) (page, error) {
 	p := page{Title: "Feeds", Path: "/feeds", Here: pageHere(r, "/feeds"), Note: note(r), Open: r.URL.Query().Get("open"),
 		Settings: true}
+	// What an import did shows in its own card, where the page comes back to, not at the top, out of sight.
+	switch r.URL.Query().Get("msg") {
+	case "imported":
+		p.OPMLNote, p.Note = p.Note, ""
+	case "favorites":
+		p.FavNote, p.Note = p.Note, ""
+	}
 	_, err := w.side(&p)
 	if err != nil {
 		return p, err
@@ -437,46 +472,128 @@ func (w *web) folderInAll(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, fmt.Sprintf("/feeds?msg=%s&open=%s#%s", msg, key, key), http.StatusSeeOther)
 }
 
+// download sends a file to save under name, whole. Typed as bytes, not as what it holds: Safari takes a feed's type
+// (application/rss+xml) for a feed to subscribe to and, having no reader for it, offers the App Store rather than the
+// download. Both exports go the same way.
+func download(rw http.ResponseWriter, name string, file []byte) {
+	rw.Header().Set("Cache-Control", "no-store")
+	rw.Header().Set("Content-Type", "application/octet-stream")
+	rw.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	rw.Write(file)
+}
+
+// maxImport is the most an OPML or a favorites file may be, as a logo's (maxLogo), where a real file has kilobytes:
+// a larger one is refused, none of it parsed. maxFeeds is the most feeds one OPML upload may add, as each is fetched
+// from then on: 2 MB of the barest outlines would be 35,000.
+const (
+	maxImport = 2 << 20
+	maxFeeds  = 1000
+)
+
+// upload reads the file an import's form sent as field, maxImport at most, with only the form around it on top. When
+// there's none, or too much, it says so on the Feeds page, in red, as for anything else there, and returns false.
+func (w *web) upload(rw http.ResponseWriter, r *http.Request, field, what string) ([]byte, bool) {
+	refuse := func(msg string) { w.refuse(rw, r, msg) }
+	r.Body = http.MaxBytesReader(rw, r.Body, maxImport+(64<<10))
+	file, _, err := r.FormFile(field)
+	if err != nil {
+		if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+			refuse("That file is too large (over 2 MB).")
+		} else {
+			refuse("Choose " + what + " to import.")
+		}
+		return nil, false
+	}
+	defer file.Close()
+	b, err := io.ReadAll(io.LimitReader(file, maxImport+1))
+	switch {
+	case err != nil:
+		w.fail(rw, err)
+		return nil, false
+	case len(b) > maxImport:
+		refuse("That file is too large (over 2 MB).")
+		return nil, false
+	}
+	return b, true
+}
+
+// refuse shows the Feeds page with what was wrong with an import's file.
+func (w *web) refuse(rw http.ResponseWriter, r *http.Request, msg string) {
+	p, err := w.feedsPage(r)
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	p.Err = msg
+	w.render(rw, r, "feeds", p)
+}
+
 // exportFeeds downloads the feed list as OPML, the same as a backup.
 func (w *web) exportFeeds(rw http.ResponseWriter, r *http.Request) {
-	rw.Header().Set("Cache-Control", "no-store")
-	rw.Header().Set("Content-Type", "text/x-opml; charset=utf-8")
-	rw.Header().Set("Content-Disposition",
-		fmt.Sprintf(`attachment; filename="courant-%s.opml"`, time.Now().Format("2006-01-02")))
-	if err := writeOPML(rw, w.st); err != nil {
+	var buf bytes.Buffer
+	if err := writeOPML(&buf, w.st); err != nil {
 		w.fail(rw, err)
+		return
 	}
+	download(rw, "courant-"+time.Now().Format("2006-01-02")+".opml", buf.Bytes())
 }
 
 // importFeeds adds the feeds in an uploaded OPML file; feeds already there stay as they are, and the new ones are
 // checked in the next pass, within a minute.
 func (w *web) importFeeds(rw http.ResponseWriter, r *http.Request) {
-	// What went wrong shows on the Feeds page, in red, as for anything else there.
-	refuse := func(msg string) {
-		p, err := w.feedsPage(r)
-		if err != nil {
-			w.fail(rw, err)
-			return
-		}
-		p.Err = msg
-		w.render(rw, r, "feeds", p)
-	}
-	r.Body = http.MaxBytesReader(rw, r.Body, 4<<20)
-	file, _, err := r.FormFile("opml")
-	if err != nil {
-		if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
-			refuse("That file is too large for OPML (over 4 MB).")
-		} else {
-			refuse("Choose an OPML file to import.")
-		}
+	file, ok := w.upload(rw, r, "opml", "an OPML file")
+	if !ok {
 		return
 	}
-	defer file.Close()
-	n, err := readOPML(w.st, file)
-	w.bk.save() // also after an error: feeds added before a database error still changed the list
-	if err != nil {
-		refuse("That file isn't OPML: " + err.Error())
+	n, err := readOPML(w.st, bytes.NewReader(file), maxFeeds)
+	if bad := (badFile{}); errors.As(err, &bad) {
+		w.refuse(rw, r, "That file isn't OPML: "+err.Error())
 		return
+	} else if errors.Is(err, errTooMany) {
+		w.refuse(rw, r, "That file has too many feeds for one import (over 1,000).")
+		return
+	} else if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	if n > 0 {
+		w.bk.save()
 	}
 	http.Redirect(rw, r, fmt.Sprintf("/feeds?msg=imported&n=%d#opml", n), http.StatusSeeOther)
+}
+
+// exportFavorites downloads the favorites as an RSS file, its channel linking to the Favorites page it came from.
+func (w *web) exportFavorites(rw http.ResponseWriter, r *http.Request) {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	file, err := favoritesRSS(w.st, scheme+"://"+r.Host+"/favorites")
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	download(rw, "courant-favorites-"+time.Now().Format("2006-01-02")+".rss", file)
+}
+
+// importFavorites puts the favorites of an uploaded RSS file back: only the ones that aren't favorites yet, each
+// under its own feed, and none whose feed isn't here (readFavorites).
+func (w *web) importFavorites(rw http.ResponseWriter, r *http.Request) {
+	file, ok := w.upload(rw, r, "rss", "an RSS file of favorites")
+	if !ok {
+		return
+	}
+	n, skipped, nolink, err := readFavorites(w.st, bytes.NewReader(file), time.Now())
+	if bad := (badFile{}); errors.As(err, &bad) {
+		w.refuse(rw, r, "That file isn't RSS: "+err.Error())
+		return
+	} else if errors.Is(err, errTooMany) {
+		w.refuse(rw, r, "That file has too many favorites for one import (over 2,000).")
+		return
+	} else if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	http.Redirect(rw, r, fmt.Sprintf("/feeds?msg=favorites&n=%d&skipped=%d&nolink=%d#favorites", n, skipped, nolink),
+		http.StatusSeeOther)
 }

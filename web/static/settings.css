@@ -1,0 +1,16 @@
+/* Settings alone: a choice made, its pill moves to it, from the page before to this one, in the time any change takes
+   (--quick). It's the browser's own step from one page to the next, so no script, and a browser without it shows the
+   pill where it is at once. Only Settings has this sheet, and both pages must: no other page, and no way to or from
+   Settings, takes part or waits for it. Nothing but the pills moves (root), each row's under a name of its own. */
+@view-transition { navigation: auto; }
+
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+
+::view-transition-group(*) { animation-duration: var(--quick); }
+
+.segs[aria-labelledby="view"] .on { view-transition-name: seg-view; }
+.segs[aria-labelledby="read"] .on { view-transition-name: seg-read; }
+.segs[aria-labelledby="open"] .on { view-transition-name: seg-open; }
+.segs[aria-labelledby="images"] .on { view-transition-name: seg-images; }
+.segs[aria-labelledby="appearance"] .on { view-transition-name: seg-appearance; }
+.segs[aria-label="Logo"] .on { view-transition-name: seg-logo; }

@@ -42,9 +42,11 @@ const (
 type fetcher struct {
 	ctx       context.Context
 	st        *store
+	bk        *backups
 	tr        *http.Transport
 	mu        sync.Mutex // one pass at a time
 	feeds     sync.Map   // feed id → *sync.Mutex: one check of a feed at a time, so a single check can run beside a pass
+	given     sync.Map   // feed id → given: what the address a redirect led to gave to ask it again; see update
 	lastPrune time.Time
 	done      chan struct{}
 	waiting   sync.Mutex
@@ -229,7 +231,7 @@ func (f *fetcher) run(delay time.Duration) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
-		f.pass(false, 0)
+		f.pass()
 		select {
 		case <-f.ctx.Done():
 			return
@@ -267,7 +269,7 @@ func (f *fetcher) refresh(folder int64, wait time.Duration) error {
 			delete(f.pending, folder)
 			f.waiting.Unlock()
 			if run.err = f.st.refreshFolder(folder); run.err == nil {
-				f.passLocked(true, folder, false)
+				f.passLocked(folder, checkWorking)
 			}
 			f.mu.Unlock()
 			close(run.done)
@@ -288,23 +290,37 @@ func (run *refreshRun) wait(d time.Duration) (bool, error) {
 	}
 }
 
-// pass checks the due feeds of folder, or every folder for 0, with one queue per host so a site serving several
-// feeds gets one request at a time. manual marks a pass someone asked for with Refresh; see check.
-func (f *fetcher) pass(manual bool, folder int64) {
+// pass checks the feeds that are due, every folder's, as the schedule has it.
+func (f *fetcher) pass() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.passLocked(manual, folder, false)
+	f.passLocked(0, checkDue)
 }
 
-// passLocked is pass, its lock held; failing narrows it to the failing feeds (Check failing feeds), so a working feed
-// that happens to be due doesn't keep that waiting.
-func (f *fetcher) passLocked(manual bool, folder int64, failing bool) {
+// given is what an address a redirect led to gave to ask it again "only if changed": its ETag and Last-Modified.
+type given struct{ from, etag, modified string }
+
+// checkMode is which of the due feeds a pass checks: all of them, on the schedule; the working ones alone, for
+// Refresh, which leaves failing feeds to the schedule so it doesn't wait for their timeouts, also one that happens to
+// be due; or the failing ones alone, for Check failing feeds, so a working feed that happens to be due doesn't keep
+// that waiting. The last two are passes someone asked for (manual; see check).
+type checkMode uint8
+
+const (
+	checkDue checkMode = iota
+	checkWorking
+	checkFailing
+)
+
+// passLocked checks the due feeds of folder, or every folder for 0, its lock held, with one queue per host so a site
+// serving several feeds gets one request at a time.
+func (f *fetcher) passLocked(folder int64, mode checkMode) {
 	if f.ctx.Err() != nil {
 		return
 	}
 	now := time.Now()
 	f.moveUnreadWindow(now)
-	due, err := f.st.dueFeeds(now.Unix(), folder, failing)
+	due, err := f.st.dueFeeds(now.Unix(), folder, mode == checkWorking, mode == checkFailing)
 	if err != nil {
 		log.Print(err)
 		return
@@ -335,11 +351,12 @@ func (f *fetcher) passLocked(manual bool, folder int64, failing bool) {
 						continue // being checked on its own right now
 					}
 					fresh, err := f.st.getFeed(fd.ID)
-					if err != nil || fresh.NextCheck > now.Unix() {
+					if err != nil || fresh.NextCheck > now.Unix() ||
+						mode == checkWorking && fresh.Errors > 0 || mode == checkFailing && fresh.Errors == 0 {
 						m.Unlock()
-						continue // removed, or checked on its own since this pass began
+						continue // removed, or checked on its own since this pass began: no longer one of this pass's
 					}
-					n, err := f.check(fresh, manual)
+					n, err := f.check(fresh, mode != checkDue)
 					m.Unlock()
 					added.Add(int64(n))
 					if err != nil && f.ctx.Err() == nil {
@@ -384,6 +401,7 @@ func (f *fetcher) check(fd feed, manual bool) (int, error) {
 		replied.Store(true)
 		f.replied(fd.ID)
 	}})
+	was := fd.URL
 	n, hint, ttl, err := f.update(ctx, &fd, start)
 	if f.ctx.Err() != nil {
 		return 0, f.ctx.Err() // shutting down: leave the schedule as it was
@@ -408,8 +426,10 @@ func (f *fetcher) check(fd feed, manual bool) (int, error) {
 	wait += time.Duration(rand.Float64() * 0.1 * float64(wait)) // up to 10 % more, so feeds don't move in lockstep
 	wait = min(max(wait, hint), limit)
 	next := time.Now().Add(wait).Unix()
-	if err := f.st.saveFeed(fd, next); err != nil {
+	if kept, err := f.st.saveFeed(fd, next); err != nil {
 		log.Print(err)
+	} else if kept != "" && kept != was && f.bk != nil {
+		f.bk.later() // the feed moved for good: the feeds' backup names its new address, as an export does
 	}
 	f.heard(fd, next, replied.Load(), err)
 	return n, err
@@ -500,7 +520,7 @@ func (f *fetcher) recheckFailing() *refreshRun {
 	go func() {
 		f.mu.Lock()
 		if run.err = f.st.dueFailing(); run.err == nil {
-			f.passLocked(true, 0, true)
+			f.passLocked(0, checkFailing)
 		}
 		f.mu.Unlock()
 		f.waiting.Lock()
@@ -530,12 +550,32 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", accept)
-	if fd.ETag != "" {
-		req.Header.Set("If-None-Match", fd.ETag)
+	// "Only if changed" (ETag, Last-Modified) is asked of the address that gave those alone. The feed's own address
+	// has them in the database, with the feed. One a redirect led to has them here, in memory, with that address
+	// (given), which a redirect for the moment leads to again and again; after a start such a feed is fetched whole
+	// once. Any other address is asked for the feed whole: one a redirect newly leads to, or the feed's own once the
+	// redirect is gone, never answers "not changed" for what another address had, so the feed's relative links are
+	// read from where it is. Go hands a redirect's request the first one's headers at every step, so each step is
+	// set here.
+	from, etag, modified := req.URL.String(), fd.ETag, fd.Modified
+	if v, ok := f.given.Load(fd.ID); ok {
+		g := v.(given)
+		from, etag, modified = g.from, g.etag, g.modified
 	}
-	if fd.Modified != "" {
-		req.Header.Set("If-Modified-Since", fd.Modified)
+	conditions := func(r *http.Request) {
+		r.Header.Del("If-None-Match")
+		r.Header.Del("If-Modified-Since")
+		if r.URL.String() != from {
+			return
+		}
+		if etag != "" {
+			r.Header.Set("If-None-Match", etag)
+		}
+		if modified != "" {
+			r.Header.Set("If-Modified-Since", modified)
+		}
 	}
+	conditions(req)
 
 	permanent := true // while every redirect is a 301 or 308, the feed has moved for good
 	client := http.Client{
@@ -545,6 +585,7 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 			if c := r.Response.StatusCode; c != http.StatusMovedPermanently && c != http.StatusPermanentRedirect {
 				permanent = false
 			}
+			conditions(r)
 			return redirect(r, via)
 		},
 	}
@@ -558,8 +599,10 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotModified:
-		if permanent {
-			fd.URL = cmp.Or(resolve(nil, resp.Request.URL.String()), fd.URL)
+		// "Not changed" in answer to no condition, as from an address a redirect newly leads to: nothing was read,
+		// so nothing is taken for unchanged.
+		if resp.Request.Header.Get("If-None-Match") == "" && resp.Request.Header.Get("If-Modified-Since") == "" {
+			return 0, hint, 0, &statusError{resp.StatusCode, resp.Status}
 		}
 		return 0, hint, 0, nil
 	default:
@@ -570,7 +613,12 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 	if err != nil {
 		return 0, hint, 0, err
 	}
+	// The same bytes from another address aren't the same feed: its relative links and images lead from there. So
+	// the address the feed came from counts with its bytes, and a feed that moved, for good or for the moment, is
+	// read again.
+	final := resp.Request.URL.String()
 	h := fnv.New64a()
+	io.WriteString(h, final+"\x00")
 	h.Write(body)
 	sum := int64(h.Sum64())
 	n, ttl := 0, time.Duration(0)
@@ -591,9 +639,16 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 	}
 	// Only a body that parsed updates these, so a broken feed isn't later mistaken for an unchanged one.
 	if permanent { // where it moved to, unless that's longer than an address may be (maxAddr)
-		fd.URL = cmp.Or(resolve(nil, resp.Request.URL.String()), fd.URL)
+		fd.URL = cmp.Or(resolve(nil, final), fd.URL)
 	}
-	fd.ETag, fd.Modified = validator(resp.Header.Get("ETag")), validator(resp.Header.Get("Last-Modified"))
+	etag, modified = validator(resp.Header.Get("ETag")), validator(resp.Header.Get("Last-Modified"))
+	if resp.Request.Response == nil { // the feed's own address answered: what it gave is kept with the feed
+		fd.ETag, fd.Modified = etag, modified
+		f.given.Delete(fd.ID)
+	} else { // a redirect led here: kept with this address, and not with the feed, whose address it isn't (yet)
+		fd.ETag, fd.Modified = "", ""
+		f.given.Store(fd.ID, given{final, etag, modified})
+	}
 	return n, hint, ttl, nil
 }
 

@@ -18,7 +18,7 @@
 {{end}}<main class="grid{{if .List}} rows{{end}}" id="main" tabindex="-1">
 {{range .Cards}}<article id="c{{.ID}}" class="card{{if .Read}} read{{end}}">
 {{if .Image}}<img src="{{.Image}}" alt=""{{if not .Eager}} loading="lazy"{{end}} decoding="async">{{end}}
-<div class="text"><h2><a class="open" href="/read/{{.ID}}{{if $.HideRead}}?back={{$.Path}}{{end}}">{{.Title}}</a></h2><p class="meta"><button class="fav{{if .Favorite}} on{{end}}" form="fav" formaction="/favorites/{{.ID}}" name="on" value="{{if .Favorite}}0{{else}}1{{end}}" aria-label="Favorite {{.Title}}" aria-pressed="{{.Favorite}}" title="{{if .Favorite}}Remove from Favorites{{else}}Add to Favorites{{end}}"></button><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
+<div class="text"><h2><a class="open" href="/read/{{.ID}}{{if $.HideRead}}?back={{$.Path}}{{end}}"{{if $.NewTab}} target="_blank" rel="noopener"{{end}}>{{.Title}}</a></h2><p class="meta"><button class="fav{{if .Favorite}} on{{end}}" form="fav" formaction="/favorites/{{.ID}}" name="on" value="{{if .Favorite}}0{{else}}1{{end}}" aria-label="Favorite {{.Title}}" aria-pressed="{{.Favorite}}" title="{{if .Favorite}}Remove from Favorites{{else}}Add to Favorites{{end}}"></button><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
 </article>
 {{else}}{{if .Search}}{{with .Query}}<p class="empty">No articles match.</p>{{end}}{{else}}<p class="empty">{{if .HideRead}}No unread articles.{{else}}No articles.{{end}}</p>{{end}}
 {{end}}</main>

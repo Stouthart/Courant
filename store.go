@@ -298,7 +298,23 @@ func migrate(db *sql.DB) error {
 	if err := linkRule(db); err != nil {
 		return err
 	}
-	return addSearch(db)
+	if err := addSearch(db); err != nil {
+		return err
+	}
+	return ownConditions(db)
+}
+
+// ownConditions drops, once, what the feeds have to ask "only if changed" (ETag, Last-Modified). A Courant up to 3.2
+// kept there what the address a redirect led to gave as well, which a feed's own address, the redirect gone, may
+// answer "not changed" to wrongly. From here on a feed has only what its own address gave (fetch.go, given), so
+// every feed is fetched whole one time and nothing else changes. The database's user_version says it is done: 1.
+func ownConditions(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v >= 1 {
+		return err
+	}
+	_, err := db.Exec(`UPDATE feeds SET etag = '', modified = ''; PRAGMA user_version = 1`)
+	return err
 }
 
 // linkRule makes one article per link in a feed, as some feeds give one article several guids (BBC: …#2, …#8).
@@ -601,11 +617,13 @@ func isUnique(err error) bool {
 	return errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
 
-// dueFeeds are the feeds due by now, of folder or every folder for 0, and only the failing ones with failing.
-func (s *store) dueFeeds(now, folder int64, failing bool) ([]feed, error) {
+// dueFeeds are the feeds due by now, of folder or every folder for 0: only the working ones with working, only the
+// failing ones with failing.
+func (s *store) dueFeeds(now, folder int64, working, failing bool) ([]feed, error) {
 	rows, err := s.ro.Query(`SELECT `+feedColumns+` FROM feeds
-		WHERE next_check <= ?1 AND (?2 = 0 OR folder_id = ?2) AND (NOT ?3 OR errors > 0) ORDER BY next_check`,
-		now, folder, failing)
+		WHERE next_check <= ?1 AND (?2 = 0 OR folder_id = ?2)
+		AND (NOT ?3 OR errors = 0) AND (NOT ?4 OR errors > 0) ORDER BY next_check`,
+		now, folder, working, failing)
 	if err != nil {
 		return nil, err
 	}
@@ -621,14 +639,20 @@ func (s *store) dueFeeds(now, folder int64, failing bool) ([]feed, error) {
 	return fs, rows.Err()
 }
 
-// saveFeed stores a feed's state after a check. A moved URL is kept only if no other feed has it already.
-func (s *store) saveFeed(f feed, next int64) error {
-	_, err := s.db.Exec(`UPDATE feeds SET
+// saveFeed stores a feed's state after a check, and returns the address it has now: "" for a feed removed during
+// the check. A moved URL is kept only if no other feed has it already.
+func (s *store) saveFeed(f feed, next int64) (string, error) {
+	var savedURL string
+	err := s.db.QueryRow(`UPDATE feeds SET
 		url = CASE WHEN EXISTS (SELECT 1 FROM feeds WHERE url = ?2 AND id <> ?1) THEN url ELSE ?2 END,
 		etag = ?3, modified = ?4, hash = ?5, interval = ?6, next_check = ?7, errors = ?8, last_error = ?9,
 		last_ok = ?10
-		WHERE id = ?1`, f.ID, f.URL, f.ETag, f.Modified, f.Hash, f.Interval, next, f.Errors, f.LastError, f.LastOK)
-	return err
+		WHERE id = ?1 RETURNING url`, f.ID, f.URL, f.ETag, f.Modified, f.Hash, f.Interval, next, f.Errors, f.LastError,
+		f.LastOK).Scan(&savedURL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return savedURL, err
 }
 
 // addItems stores the items a feed doesn't have yet, by guid or by link, and returns how many that were. One it
@@ -1041,4 +1065,52 @@ func (s *store) setFavorite(id int64, on bool) error {
 	}
 	_, err := s.db.Exec(`UPDATE items SET favorite_at = ? WHERE id = ?`, at, id)
 	return err
+}
+
+// addFavorites puts favorites back, each under the feed that has its address, and returns how many became one and
+// how many were left out for having no such feed here. It only adds: an article that is a favorite already stays as
+// it is, one that is here becomes a favorite and keeps the text it has, and one that is gone, as any older than
+// keepFor, comes back as the file has it, read. All of them or, after an error, none.
+func (s *store) addFavorites(favs []favorite) (added, missing int, err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+	feeds := map[string]int64{} // by address; 0 for one that isn't here
+	for _, f := range favs {
+		feed, known := feeds[f.FeedURL]
+		if !known {
+			if err := tx.QueryRow(`SELECT id FROM feeds WHERE url = ?`, f.FeedURL).Scan(&feed); err != nil &&
+				!errors.Is(err, sql.ErrNoRows) {
+				return 0, 0, err
+			}
+			feeds[f.FeedURL] = feed
+		}
+		if feed == 0 {
+			missing++
+			continue
+		}
+		// By its link first, as one link is one article (addItems).
+		var id, at int64
+		err := tx.QueryRow(`SELECT id, favorite_at FROM items WHERE feed_id = ?1 AND (guid = ?2 OR link = ?3)
+			ORDER BY link = ?3 DESC LIMIT 1`, feed, f.GUID, f.Link).Scan(&id, &at)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			_, err = tx.Exec(`INSERT INTO items (feed_id, guid, title, link, summary, image, published, read, favorite_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`, feed, f.GUID, f.Title, f.Link, f.Summary, f.Image, f.Published, f.At)
+		case err == nil && at == 0:
+			_, err = tx.Exec(`UPDATE items SET favorite_at = ? WHERE id = ?`, f.At, id)
+		case err == nil:
+			continue
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		added++
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return added, missing, nil
 }

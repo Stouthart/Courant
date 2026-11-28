@@ -35,10 +35,20 @@
 {{end}}</details>
 {{end}}<section class="section" id="opml">
 <h2>OPML</h2>
-<p class="meta">Your feeds and folders as one file, to keep or to move to another reader. Courant also keeps dated copies next to its database after every change.</p>
+{{with .OPMLNote}}<p class="note" role="status">{{.}}</p>
+{{end}}<p class="meta">Your feeds and folders as one file, to keep or to move to another reader. Courant also keeps dated copies next to its database after every change.</p>
 <div class="inline">
-<a class="pill" href="/feeds.opml">Export</a>
-<form class="inline push" method="post" action="/feeds/import" enctype="multipart/form-data"><input type="file" name="opml" accept=".opml,.xml,text/x-opml,text/xml,application/xml" aria-label="OPML file" required><button class="pill">Import</button></form>
+<a class="pill" href="/feeds.opml" aria-label="Export OPML">Export</a>
+<form class="inline push" method="post" action="/feeds/import" enctype="multipart/form-data"><input type="file" name="opml" accept=".opml,.xml,text/x-opml,text/xml,application/xml" aria-label="OPML file" required><button class="pill" aria-label="Import OPML">Import</button></form>
+</div>
+</section>
+<section class="section" id="favorites">
+<h2>Favorites</h2>
+{{with .FavNote}}<p class="note" role="status">{{.}}</p>
+{{end}}<p class="meta">Your favorites as one RSS file, to keep. Import adds the ones that aren't favorites yet and leaves the others as they are; one whose feed isn't in Courant is skipped.</p>
+<div class="inline">
+<a class="pill" href="/favorites.rss" aria-label="Export favorites">Export</a>
+<form class="inline push" method="post" action="/favorites/import" enctype="multipart/form-data"><input type="file" name="rss" accept=".rss,.xml,application/rss+xml,text/xml,application/xml" aria-label="RSS file" required><button class="pill" aria-label="Import favorites">Import</button></form>
 </div>
 </section>
 </main>

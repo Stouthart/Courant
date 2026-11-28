@@ -15,10 +15,11 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the time zones, in every build: OpenWrt has none, and without them TZ falls back to UTC, unsaid
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "3.1"
+const version = "3.2"
 
 func main() {
 	addr := flag.String("addr", ":8843", "listen `address`")
@@ -62,6 +63,7 @@ func main() {
 	defer stop()
 
 	f := newFetcher(ctx, st)
+	f.bk = bk
 	go f.run(*delay)
 	w := newWeb(st, f, bk)
 	// The image cache, in images next to the database. Without it, the cards show their images from the sites.

@@ -93,7 +93,7 @@ func (g *gzipWriter) close() {
 func compressible(contentType string) bool {
 	mt, _, _ := strings.Cut(contentType, ";")
 	switch strings.TrimSpace(mt) {
-	case "text/html", "text/css", "text/plain", "text/x-opml", "application/json", "application/manifest+json":
+	case "text/html", "text/css", "text/plain", "application/json", "application/manifest+json":
 		return true
 	}
 	return false

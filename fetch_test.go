@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,11 +45,16 @@ func TestServerHint(t *testing.T) {
 // another folder's due feed for the next pass, and that a Refresh of every folder fetches them all.
 func TestRefreshChecksOnlySelectedFolder(t *testing.T) {
 	st := newTestStore(t)
-	var selected, other atomic.Int32
+	var selected, other, failing atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/music" {
+		switch r.URL.Path {
+		case "/music":
 			selected.Add(1)
-		} else {
+		case "/failing":
+			failing.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		default:
 			other.Add(1)
 		}
 		io.WriteString(w, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
@@ -56,7 +63,9 @@ func TestRefreshChecksOnlySelectedFolder(t *testing.T) {
 	music, news := mustFolder(t, st, "Music"), mustFolder(t, st, "News")
 	m := mustFeed(t, st, music, server.URL+"/music")
 	n := mustFeed(t, st, news, server.URL+"/news")
-	if _, err := st.db.Exec(`UPDATE feeds SET next_check = CASE WHEN id = ? THEN 9999999999 ELSE 0 END`, m); err != nil {
+	bad := mustFeed(t, st, music, server.URL+"/failing")
+	if _, err := st.db.Exec(`UPDATE feeds SET next_check = CASE WHEN id = ? THEN 9999999999 ELSE 0 END,
+		errors = id = ?`, m, bad); err != nil {
 		t.Fatal(err)
 	}
 	f := newFetcher(context.Background(), st)
@@ -77,6 +86,210 @@ func TestRefreshChecksOnlySelectedFolder(t *testing.T) {
 	}
 	if selected.Load() != 2 || other.Load() != 1 {
 		t.Fatalf("all-folder refresh fetched selected=%d other=%d, want 2 and 1", selected.Load(), other.Load())
+	}
+	if n := failing.Load(); n != 0 {
+		t.Errorf("Refresh checked the due failing feed %d times", n)
+	}
+	f.pass()
+	if n := failing.Load(); n != 1 {
+		t.Errorf("after the scheduled pass, failing feed was checked %d times; want once", n)
+	}
+}
+
+// TestFeedRedirectChangesBase checks that a feed that moves for good, its bytes and its ETag the same at the new
+// address, has its relative links and images read again from there, and that the feeds' backup names the new address.
+func TestFeedRedirectChangesBase(t *testing.T) {
+	st := newTestStore(t)
+	var moved atomic.Bool
+	body := `<rss version="2.0"><channel><title>Feed</title><item><guid>article-id</guid>
+		<title>Article</title><link>article</link><description><![CDATA[<img src="photo.jpg">]]></description>
+		</item></channel></rss>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start/feed" && moved.Load() {
+			http.Redirect(w, r, "/end/feed", http.StatusMovedPermanently)
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` || r.Header.Get("If-Modified-Since") != "" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Last-Modified", "Tue, 24 Nov 2026 10:00:00 GMT")
+		io.WriteString(w, body)
+	}))
+	defer server.Close()
+	f := newFetcher(t.Context(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	defer f.tr.CloseIdleConnections()
+	id := mustFeed(t, st, mustFolder(t, st, "News"), server.URL+"/start/feed")
+	bk := &backups{st: st, dir: t.TempDir()}
+	bk.save()
+	f.bk = bk
+	if err := f.checkNow(id); err != nil {
+		t.Fatal(err)
+	}
+	moved.Store(true)
+	if err := f.checkNow(id); err != nil {
+		t.Fatal(err)
+	}
+	var link, image string
+	if err := st.ro.QueryRow(`SELECT link, image FROM items WHERE feed_id = ?`, id).Scan(&link, &image); err != nil {
+		t.Fatal(err)
+	}
+	if link != server.URL+"/end/article" || image != server.URL+"/end/photo.jpg" {
+		t.Errorf("after moving the feed, link = %q, image = %q", link, image)
+	}
+	bk.wait() // the backup is written off the check's path
+	names, err := bk.list()
+	if err != nil || len(names) == 0 {
+		t.Fatalf("no backup: %v", err)
+	}
+	file, err := os.ReadFile(filepath.Join(bk.dir, names[len(names)-1]))
+	if err != nil || !bytes.Contains(file, []byte(`xmlUrl="`+server.URL+`/end/feed"`)) {
+		t.Errorf("backup does not have the new address: %s (%v)", file, err)
+	}
+}
+
+// TestFeedRedirectForNowKeepsConditions checks that a feed behind a redirect for the moment (302) still asks only
+// for what changed: the conditions it got where the redirect leads go there again, and "not changed" spares its body.
+func TestFeedRedirectForNowKeepsConditions(t *testing.T) {
+	st := newTestStore(t)
+	var whole, spared atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start/feed" {
+			http.Redirect(w, r, "/now/feed", http.StatusFound)
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			spared.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		whole.Add(1)
+		w.Header().Set("ETag", `"v1"`)
+		io.WriteString(w, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(t.Context(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	defer f.tr.CloseIdleConnections()
+	id := mustFeed(t, st, mustFolder(t, st, "News"), server.URL+"/start/feed")
+	for range 2 {
+		if err := f.checkNow(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if whole.Load() != 1 || spared.Load() != 1 {
+		t.Errorf("the feed's body was sent %d times and spared %d times; want once each", whole.Load(), spared.Load())
+	}
+	if fd, err := st.getFeed(id); err != nil || fd.URL != server.URL+"/start/feed" {
+		t.Errorf("address = %q, %v; a redirect for the moment doesn't move the feed", fd.URL, err)
+	}
+}
+
+// TestFeedRedirectLeadsElsewhere checks that a redirect for the moment that leads to another address than before,
+// alone or behind a move for good, has the feed read again from there, though its bytes and its ETag are the same:
+// the conditions of the address before aren't asked of the new one, and the relative link follows.
+func TestFeedRedirectLeadsElsewhere(t *testing.T) {
+	for _, first := range []int{http.StatusFound, http.StatusMovedPermanently} {
+		st := newTestStore(t)
+		var to atomic.Value
+		to.Store("/one/feed")
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/start/feed":
+				if first == http.StatusFound {
+					http.Redirect(w, r, to.Load().(string), http.StatusFound)
+				} else {
+					http.Redirect(w, r, "/moved/feed", http.StatusMovedPermanently)
+				}
+				return
+			case "/moved/feed":
+				http.Redirect(w, r, to.Load().(string), http.StatusFound)
+				return
+			}
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"v1"`)
+			io.WriteString(w, `<rss version="2.0"><channel><title>Feed</title><item><guid>article-id</guid>
+				<title>Article</title><link>article</link></item></channel></rss>`)
+		}))
+		f := newFetcher(t.Context(), st)
+		f.tr.DialContext = (&net.Dialer{}).DialContext
+		id := mustFeed(t, st, mustFolder(t, st, "News"), server.URL+"/start/feed")
+		link := func() string {
+			t.Helper()
+			if err := f.checkNow(id); err != nil {
+				t.Fatal(err)
+			}
+			var l string
+			if err := st.ro.QueryRow(`SELECT link FROM items WHERE feed_id = ?`, id).Scan(&l); err != nil {
+				t.Fatal(err)
+			}
+			return strings.TrimPrefix(l, server.URL)
+		}
+		if l := link(); l != "/one/article" {
+			t.Errorf("first step %d: link = %q, want /one/article", first, l)
+		}
+		if l := link(); l != "/one/article" { // the same address again: "not changed" is fine there
+			t.Errorf("first step %d, again: link = %q, want /one/article", first, l)
+		}
+		to.Store("/two/feed")
+		if l := link(); l != "/two/article" {
+			t.Errorf("first step %d, led elsewhere: link = %q, want /two/article", first, l)
+		}
+		f.tr.CloseIdleConnections()
+		server.Close()
+	}
+}
+
+// TestFeedRedirectGoneOverRestart checks that a feed whose redirect is gone when Courant starts again is asked whole
+// at its own address: what the redirect's destination gave isn't kept with the feed, so the feed's own address,
+// though it has the same bytes and ETag, doesn't answer "not changed", and the relative link is read from there.
+func TestFeedRedirectGoneOverRestart(t *testing.T) {
+	st := newTestStore(t)
+	var redirects atomic.Bool
+	redirects.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start/feed" && redirects.Load() {
+			http.Redirect(w, r, "/now/feed", http.StatusFound)
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		io.WriteString(w, `<rss version="2.0"><channel><title>Feed</title><item><guid>article-id</guid>
+			<title>Article</title><link>article</link></item></channel></rss>`)
+	}))
+	defer server.Close()
+	id := mustFeed(t, st, mustFolder(t, st, "News"), server.URL+"/start/feed")
+	link := func() string {
+		t.Helper()
+		f := newFetcher(t.Context(), st) // a fetcher of its own each time, as after a start
+		f.tr.DialContext = (&net.Dialer{}).DialContext
+		defer f.tr.CloseIdleConnections()
+		if err := f.checkNow(id); err != nil {
+			t.Fatal(err)
+		}
+		var l string
+		if err := st.ro.QueryRow(`SELECT link FROM items WHERE feed_id = ?`, id).Scan(&l); err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimPrefix(l, server.URL)
+	}
+	if l := link(); l != "/now/article" {
+		t.Errorf("behind the redirect: link = %q, want /now/article", l)
+	}
+	redirects.Store(false)
+	if l := link(); l != "/start/article" {
+		t.Errorf("the redirect gone, after a start: link = %q, want /start/article", l)
+	}
+	if fd, err := st.getFeed(id); err != nil || fd.ETag != `"v1"` {
+		t.Errorf("ETag kept with the feed = %q, %v; its own address gave one", fd.ETag, err)
 	}
 }
 
@@ -141,7 +354,7 @@ func TestRefreshDuringCheck(t *testing.T) {
 	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
 	defer f.tr.CloseIdleConnections()
 	passed := make(chan struct{})
-	go func() { f.pass(false, 0); close(passed) }()
+	go func() { f.pass(); close(passed) }()
 	<-inFlight
 	done := make(chan error)
 	go func() { done <- f.refresh(music.Int64, time.Minute) }()
@@ -559,6 +772,17 @@ func TestCheckFailing(t *testing.T) {
 	if page := get(); !strings.Contains(page, `action="/feeds/check-failing"`) || !strings.Contains(page, button) {
 		t.Fatal("Settings lacks Check failing feeds while a feed fails")
 	}
+	// The sidebar's foot has the same check at the end of Settings' row, in the warning color, back to its own page.
+	home := func() string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		return rec.Body.String()
+	}
+	const foot = `<form class="again" method="post" action="/feeds/check-failing"><input type="hidden" name="back" value="/">` +
+		`<button class="icon warn spin" title="Check failing feeds" aria-label="Check failing feeds">`
+	if !strings.Contains(home(), foot) {
+		t.Error("the sidebar's foot lacks Check failing feeds while a feed fails")
+	}
 	form := strings.NewReader("back=%2Fsettings%3Fback%3D%2Fnews")
 	r := httptest.NewRequest(http.MethodPost, "/feeds/check-failing", form)
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -576,6 +800,9 @@ func TestCheckFailing(t *testing.T) {
 	}
 	if strings.Contains(get(), `action="/feeds/check-failing"`) {
 		t.Error("Settings shows Check failing feeds with none failing")
+	}
+	if strings.Contains(home(), `class="again"`) {
+		t.Error("the sidebar's foot shows Check failing feeds with none failing")
 	}
 }
 

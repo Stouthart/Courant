@@ -1195,7 +1195,7 @@ func TestFavorites(t *testing.T) {
 	}
 }
 
-// TestImportErrors checks that an import without a file, or with one over 4 MB, says so on the Feeds page, in red,
+// TestImportErrors checks that an import without a file, or with one over 2 MB, says so on the Feeds page, in red,
 // TestSkipToContent: every page starts with Skip to content, to its one main, which can take the focus.
 func TestSkipToContent(t *testing.T) {
 	st := newTestStore(t)
@@ -1259,9 +1259,9 @@ func TestImportErrors(t *testing.T) {
 		t.Error("no file: no note")
 	}
 	big := "--b\r\nContent-Disposition: form-data; name=\"opml\"; filename=\"big.opml\"\r\n\r\n" +
-		strings.Repeat("x", 4<<20) + "\r\n--b--\r\n"
+		strings.Repeat("x", maxImport+1) + "\r\n--b--\r\n"
 	if page := post(big, "multipart/form-data; boundary=b"); !strings.Contains(page, `role="alert">That file is too large`) {
-		t.Error("a file over 4 MB: no note")
+		t.Error("a file over 2 MB: no note")
 	}
 }
 
@@ -1485,9 +1485,10 @@ func TestAddFeedWait(t *testing.T) {
 	}
 	freed() // the check goes on, and ends
 	m := f.feedLock(fs[0].ID)
-	m.Lock()
+	m.Lock() // held by the check until it ends
+	fd, err := st.getFeed(fs[0].ID)
 	m.Unlock()
-	if fd, err := st.getFeed(fs[0].ID); err != nil || fd.LastOK == 0 {
+	if err != nil || fd.LastOK == 0 {
 		t.Errorf("the first check wasn't seen through: %+v, %v", fd, err)
 	}
 	if p := page(added); strings.Contains(p, "still under way") || !strings.Contains(p, "Feed added.") {
@@ -1546,5 +1547,135 @@ func TestTotalsRead(t *testing.T) {
 	}
 	if page := card(); !strings.Contains(page, "1 feed · 2 unread · 1 read</span>") {
 		t.Errorf("one read in the window: %s", regexp.MustCompile(`\d+ feeds? · [^<]*`).FindString(page))
+	}
+}
+
+// TestOpenArticles checks Settings › Open articles: Same tab, the default and the left one, opens an article where
+// the list is; New tab, the one choice kept in a cookie, gives every article's link a tab of its own, without a
+// way back to the list's window (noopener), in the cards and in the list, and no other link; an unknown value is
+// refused.
+func TestOpenArticles(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	st.addItems(fid, []newItem{{GUID: "a", Title: "One", Link: "https://example.com/a", Published: 1000},
+		{GUID: "b", Title: "Two", Link: "https://example.com/b", Published: 2000}})
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string, cookies ...string) string {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		for _, c := range cookies {
+			name, value, _ := strings.Cut(c, "=")
+			r.AddCookie(&http.Cookie{Name: name, Value: value})
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Body.String()
+	}
+	const blank = ` target="_blank" rel="noopener"`
+	for _, path := range []string{"/", "/news", "/favorites", "/search?q=one", "/settings", "/feeds"} {
+		if page := get(path, "open=same"); strings.Contains(page, "_blank") {
+			t.Errorf("%s, Same tab: a link opens a new tab", path)
+		}
+	}
+	// New tab is the default: with no choice kept, with the one a device kept before it was, and with one unknown.
+	for _, c := range []string{"", "open=tab", "open=yes"} {
+		for _, view := range []string{"view=cards", "view=list"} {
+			page := get("/", c, view)
+			if n := strings.Count(page, blank); n != 2 || strings.Count(page, "_blank") != 2 ||
+				!strings.Contains(page, `<a class="open" href="/read/2?back=%2f"`+blank+`>Two</a>`) {
+				t.Errorf("%s with %q: %d links open a new tab, want the two articles' alone", view, c, n)
+			}
+		}
+		for _, path := range []string{"/settings", "/feeds"} {
+			if page := get(path, c); strings.Contains(page, "_blank") {
+				t.Errorf("%s with %q: a link opens a new tab", path, c)
+			}
+		}
+	}
+	if page := get("/", "read=show"); !strings.Contains(page, `<a class="open" href="/read/2"`+blank+`>Two</a>`) {
+		t.Error("New tab, read articles shown: the article's link doesn't open a new tab")
+	}
+	tab := `<button class="seg on" name="open" value="tab" aria-pressed="true">New tab</button>`
+	if page := get("/settings"); !strings.Contains(page, tab+"\n"+`<button class="seg" name="open" value="same"`) ||
+		strings.Index(page, `id="read"`) > strings.Index(page, `id="open"`) || strings.Index(page, `id="open"`) > strings.Index(page, `id="appearance"`) {
+		t.Error("Settings doesn't show Open articles after Read articles, New tab first and chosen by default")
+	}
+	if page := get("/settings", "open=same"); !strings.Contains(page, `class="seg on" name="open" value="same" aria-pressed="true">Same tab<`) {
+		t.Error("Settings doesn't show Same tab as chosen")
+	}
+	post := func(value string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/settings/open", strings.NewReader("back=%2Fsettings%3Fback%3D%252Fnews&open="+value))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	rec := post("same")
+	if c := rec.Result().Cookies(); len(c) != 1 || c[0].Name != "open" || c[0].Value != "same" || c[0].MaxAge <= 0 ||
+		rec.Header().Get("Location") != "/settings?back=%2Fnews" {
+		t.Errorf("Same tab set %+v, to %q", c, rec.Header().Get("Location"))
+	}
+	if c := post("tab").Result().Cookies(); len(c) != 1 || c[0].Name != "open" || c[0].MaxAge >= 0 {
+		t.Errorf("New tab set %+v; want the cookie forgotten", c)
+	}
+	if rec := post("window"); rec.Code != http.StatusBadRequest {
+		t.Errorf("open=window: %d, want 400", rec.Code)
+	}
+}
+
+// TestSettingsPills checks what moves a chosen pill to a new choice (settings.css): Settings alone links that sheet,
+// by the static files' hash, so no other page takes part; and every row of choices on Settings is one the sheet
+// names, by the label its form has, each under a name of its own.
+func TestSettingsPills(t *testing.T) {
+	st := newTestStore(t)
+	mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	w := newWeb(st, nil, &backups{st: st, dir: t.TempDir()})
+	h := w.routes()
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+	link := `<link rel="stylesheet" href="/static/settings.css?v=` + w.assetHash + `">`
+	settings := get("/settings?back=%2Fnews").Body.String()
+	// Its last line: the version in a part that shows only without the sidebar, which has it; the copyright always.
+	if !strings.Contains(settings, `<p class="copyright"><span class="phone">Courant `+version+` · </span>Copyright © `) {
+		t.Error("Settings' last line doesn't keep the version to the layout without the sidebar")
+	}
+	if strings.Count(settings, link) != 1 {
+		t.Error("Settings doesn't link its own sheet once")
+	}
+	for _, path := range []string{"/", "/news", "/favorites", "/search", "/feeds", "/feeds/1"} {
+		if strings.Contains(get(path).Body.String(), "settings.css") {
+			t.Errorf("%s links Settings' sheet", path)
+		}
+	}
+	if rec := get("/static/settings.css?v=" + w.assetHash); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Errorf("the sheet: %d, %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	sheet, err := webFS.ReadFile("web/static/settings.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := map[string]string{} // a form's label → its pill's name
+	for _, m := range regexp.MustCompile(`\.segs\[(aria-labelledby|aria-label)="([^"]+)"\] \.on \{ view-transition-name: ([a-z-]+); \}`).
+		FindAllStringSubmatch(string(sheet), -1) {
+		named[m[1]+`="`+m[2]+`"`] = m[3]
+	}
+	forms := regexp.MustCompile(`<form class="segs[^"]*"[^>]* (aria-labelledby="[^"]+"|aria-label="[^"]+")>`).
+		FindAllStringSubmatch(settings, -1)
+	if len(forms) != 5 { // View, Read articles, Open articles, Images (no cache here: none), Appearance; no logo yet
+		t.Logf("%d rows of choices on this Settings", len(forms))
+	}
+	names := map[string]bool{}
+	for _, f := range forms {
+		name, ok := named[f[1]]
+		if !ok || names[name] {
+			t.Errorf("the row %s has no name of its own in the sheet", f[1])
+		}
+		names[name] = true
+	}
+	if len(forms) < 4 || len(named) != 6 {
+		t.Errorf("%d rows on Settings, %d named in the sheet; want at least 4, and 6", len(forms), len(named))
 	}
 }

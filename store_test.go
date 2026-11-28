@@ -165,7 +165,7 @@ func TestUpdateFeed(t *testing.T) {
 	id := mustFeed(t, st, sql.NullInt64{}, "https://example.com/old")
 	f, _ := st.getFeed(id)
 	f.ETag, f.Errors, f.LastOK, f.Interval = `"abc"`, 2, 12345, 7200
-	if err := st.saveFeed(f, 99999); err != nil {
+	if _, err := st.saveFeed(f, 99999); err != nil {
 		t.Fatal(err)
 	}
 
@@ -193,11 +193,11 @@ func TestOPMLWhole(t *testing.T) {
 	st := newTestStore(t)
 	const doc = `<?xml version="1.0"?><opml version="2.0"><body><outline text="A" xmlUrl="https://example.com/feed"/></body></opml>`
 	for _, more := range []string{`<opml/>`, `<opml`, `text`, `<?xml version="1.0"?>`} {
-		if n, err := readOPML(st, strings.NewReader(doc+more)); n != 0 || err == nil {
+		if n, err := readOPML(st, strings.NewReader(doc+more), 0); n != 0 || err == nil {
 			t.Errorf("with %q after it: %d added, %v; want none, and an error", more, n, err)
 		}
 	}
-	if n, err := readOPML(st, strings.NewReader(doc+"\n<!-- exported -->\n<?app keep?>\n")); n != 1 || err != nil {
+	if n, err := readOPML(st, strings.NewReader(doc+"\n<!-- exported -->\n<?app keep?>\n"), 0); n != 1 || err != nil {
 		t.Errorf("with white space and a comment after it: %d added, %v; want its one feed, the first time", n, err)
 	}
 }
@@ -215,7 +215,7 @@ func TestOPMLRoundTrip(t *testing.T) {
 	}
 
 	b := newTestStore(t)
-	if n, err := readOPML(b, bytes.NewReader(first.Bytes())); n != 4 || err != nil {
+	if n, err := readOPML(b, bytes.NewReader(first.Bytes()), 0); n != 4 || err != nil {
 		t.Fatalf("readOPML = %d, %v", n, err)
 	}
 	var second bytes.Buffer
@@ -225,7 +225,7 @@ func TestOPMLRoundTrip(t *testing.T) {
 	if first.String() != second.String() {
 		t.Errorf("an export imported and exported again differs:\n%s\n---\n%s", first.String(), second.String())
 	}
-	if n, _ := readOPML(b, bytes.NewReader(first.Bytes())); n != 0 {
+	if n, _ := readOPML(b, bytes.NewReader(first.Bytes()), 0); n != 0 {
 		t.Errorf("importing the same file twice added %d feeds", n)
 	}
 	if _, err := a.db.Exec(`UPDATE feeds SET title = 'Same title' WHERE folder_id = ?`, tech); err != nil {
@@ -248,14 +248,79 @@ func TestOPMLRoundTrip(t *testing.T) {
 
 	c := newTestStore(t)
 	odd := `<opml><body><outline text="X" xmlUrl="javascript:alert(1)"><outline text="Kept" xmlUrl="https://example.com/k" htmlUrl="javascript:x"/></outline></body></opml>`
-	if n, err := readOPML(c, strings.NewReader(odd)); n != 1 || err != nil {
+	if n, err := readOPML(c, strings.NewReader(odd), 0); n != 1 || err != nil {
 		t.Errorf("readOPML with a javascript: address = %d, %v; want 1, the child kept", n, err)
 	}
 	if fs, _ := c.feedList(0); len(fs) != 1 || fs[0].Site != "" {
 		t.Errorf("imported feeds = %+v; want one, without the javascript: site", fs)
 	}
-	if _, err := readOPML(c, strings.NewReader(`<rss><channel><title>Not OPML</title></channel></rss>`)); err == nil {
+	if _, err := readOPML(c, strings.NewReader(`<rss><channel><title>Not OPML</title></channel></rss>`), 0); err == nil {
 		t.Error("a feed's XML was taken as an OPML file without feeds")
+	}
+}
+
+// TestOwnConditions checks that a database from before a feed kept only what its own address gave loses its ETags
+// and Last-Modified dates once, and that those kept after it stay at the next start.
+func TestOwnConditions(t *testing.T) {
+	st := newTestStore(t)
+	id := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	conditions := func() (string, string) {
+		t.Helper()
+		var etag, modified string
+		if err := st.db.QueryRow(`SELECT etag, modified FROM feeds WHERE id = ?`, id).Scan(&etag, &modified); err != nil {
+			t.Fatal(err)
+		}
+		return etag, modified
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET etag = '"elsewhere"', modified = 'Tue, 24 Nov 2026 10:00:00 GMT';
+		PRAGMA user_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(st.db); err != nil {
+		t.Fatal(err)
+	}
+	if etag, modified := conditions(); etag != "" || modified != "" {
+		t.Errorf("after the upgrade: %q, %q; want none", etag, modified)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET etag = '"own"'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(st.db); err != nil {
+		t.Fatal(err)
+	}
+	if etag, _ := conditions(); etag != `"own"` {
+		t.Errorf("at the next start: %q; want the feed's own kept", etag)
+	}
+}
+
+func TestOPMLRollsBackOnWriteFailure(t *testing.T) {
+	st := newTestStore(t)
+	if _, err := st.db.Exec(`CREATE TRIGGER fail_feed BEFORE INSERT ON feeds WHEN NEW.url = 'https://example.com/bad'
+		BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	opml := `<opml><body><outline text="Tech"><outline xmlUrl="https://example.com/ok"/>
+		<outline xmlUrl="https://example.com/bad"/></outline></body></opml>`
+	if n, err := readOPML(st, strings.NewReader(opml), 0); n != 0 || err == nil {
+		t.Errorf("readOPML = %d, %v; want a write failure and no feeds added", n, err)
+	}
+	fs, err := st.folderList()
+	if err != nil || len(fs) != 0 {
+		t.Errorf("folders after failed import = %+v, %v; want none", fs, err)
+	}
+}
+
+func TestOPMLDuplicateDoesNotCreateFolder(t *testing.T) {
+	st := newTestStore(t)
+	mustFeed(t, st, sql.NullInt64{}, "https://example.com/existing")
+	opml := `<opml><body><outline text="Duplicate only"><outline xmlUrl="https://example.com/existing"/></outline>
+		<outline text="New feeds"><outline xmlUrl="https://example.com/new"/></outline></body></opml>`
+	if n, err := readOPML(st, strings.NewReader(opml), 0); n != 1 || err != nil {
+		t.Fatalf("readOPML = %d, %v; want one new feed", n, err)
+	}
+	fs, err := st.folderList()
+	if err != nil || len(fs) != 1 || fs[0].Name != "New feeds" {
+		t.Fatalf("folders = %+v, %v; want only New feeds", fs, err)
 	}
 }
 
@@ -994,7 +1059,7 @@ func TestSubscriptionIDsNeverReused(t *testing.T) {
 			if mode == "mixed" && id <= 99 {
 				t.Errorf("the feeds' sequence was lost: feed %d", id)
 			}
-			if err := st.saveFeed(old, 9999); err != nil {
+			if _, err := st.saveFeed(old, 9999); err != nil {
 				t.Fatal(err)
 			}
 			if err := st.renameFolder(2, "Stale form"); err != nil {

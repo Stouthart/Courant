@@ -136,6 +136,7 @@ func TestLogo(t *testing.T) {
 		"DTD":  {[]byte(`<!DOCTYPE svg [<!ENTITY a "b">]><svg xmlns="http://www.w3.org/2000/svg"/>`), "type"},
 		"HTML": {[]byte(`<html><svg/></html>`), "type"},
 		"big":  {append(append([]byte{}, png...), make([]byte, maxLogo)...), "big"},
+		"huge": {append(append([]byte{}, png...), make([]byte, 4*maxLogo)...), "big"}, // past the form's own limit
 	} {
 		rec := upload(c.b)
 		to := rec.Header().Get("Location")

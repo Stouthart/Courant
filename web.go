@@ -60,6 +60,7 @@ type page struct {
 	Feed       int64  // the one feed shown, or 0
 	Favorites  bool   // the Favorites page
 	HideRead   bool   // the device hides read articles (Settings), and this page leaves them out
+	NewTab     bool   // the device opens an article in a new tab (Settings)
 	List       bool   // the device shows the articles as a list, not as cards (Settings, or the header's toggle)
 	FeedCount  int    // All's or a folder's feeds, which its heading counts; 0 elsewhere
 	SiteImages bool   // the device has its images from the sites, not from Courant (Settings)
@@ -87,6 +88,8 @@ type page struct {
 	Form       addForm    // the Add form's values, kept after an error
 	Choices    []choice   // several feeds found on one page, to pick from
 	Note       string     // a short confirmation after a change
+	OPMLNote   string     // an OPML import's, shown in its own card on the Feeds page
+	FavNote    string     // and a favorites import's, in its
 	Err        string     // what went wrong with a form
 	Groups     []group    // the feeds page's folders with their feeds
 	Open       string     // the group to show open, from ?open=
@@ -174,6 +177,8 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("GET /{slug}/{feed}", w.index) // one feed of a folder, or of /all for a feed in none
 	mux.HandleFunc("GET /read/{id}", w.read)
 	mux.HandleFunc("POST /read-all", w.readAll)
+	mux.HandleFunc("GET /favorites.rss", w.exportFavorites)
+	mux.HandleFunc("POST /favorites/import", w.importFavorites) // more specific than a favorite's {id}, so it wins
 	mux.HandleFunc("POST /favorites/{id}", w.favorite)
 	mux.HandleFunc("POST /refresh", w.refresh)
 	mux.HandleFunc("GET /feeds", w.feeds)
@@ -190,6 +195,7 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("GET /settings", w.settings)
 	mux.HandleFunc("POST /settings/theme", w.setTheme)
 	mux.HandleFunc("POST /settings/read", w.setRead)
+	mux.HandleFunc("POST /settings/open", w.setOpen)
 	mux.HandleFunc("POST /settings/view", w.setView)
 	mux.HandleFunc("POST /settings/images", w.setImages)
 	if w.logo != nil {
@@ -222,7 +228,8 @@ func (w *web) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /", home) // any other address
 	// The security headers on every answer, a refused cross-site post's too.
-	return headers(http.NewCrossOriginProtection().Handler(smallForms(gzipped(mux), "/feeds/import", "/settings/logo")))
+	return headers(http.NewCrossOriginProtection().Handler(
+		smallForms(gzipped(mux), "/feeds/import", "/favorites/import", "/settings/logo")))
 }
 
 // maxForm is the most a form other than an upload may send: far more than any of them does.
@@ -293,7 +300,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p := page{Title: "All", Path: "/", List: listView(r)}
+	p := page{Title: "All", Path: "/", List: listView(r), NewTab: newTab(r)}
 	names, err := w.side(&p)
 	if err != nil {
 		w.fail(rw, err)
@@ -618,7 +625,7 @@ type totals struct{ Feeds, Unread, Read, Failing int }
 // totals, View, Read articles, Images with the cache's size, and Appearance.
 func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
 	p := page{Title: "Settings", Path: "/settings", HideRead: hideRead(r), SiteImages: siteImages(r), Cache: w.img.info(),
-		List: listView(r), Settings: true, Here: r.URL.RequestURI(), Back: "/"}
+		List: listView(r), NewTab: newTab(r), Settings: true, Here: r.URL.RequestURI(), Back: "/"}
 	if r.URL.Query().Has("back") { // the page Settings was opened from, which closing it goes back to
 		p.Back = back(r)
 	}
@@ -676,6 +683,20 @@ func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
 }
 
+// setOpen saves Open articles, so each device keeps its own choice; New tab, the default, forgets it.
+func (w *web) setOpen(rw http.ResponseWriter, r *http.Request) {
+	switch r.FormValue("open") {
+	case "tab":
+		setChoice(rw, r, "open", "")
+	case "same":
+		setChoice(rw, r, "open", "same")
+	default:
+		http.Error(rw, "Bad form.", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
+}
+
 // setImages saves Images, so each device keeps its own choice; Courant, the default, forgets it.
 func (w *web) setImages(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("images") {
@@ -718,6 +739,14 @@ func toSettings(r *http.Request) string {
 func listView(r *http.Request) bool {
 	c, err := r.Cookie("view")
 	return err == nil && c.Value == "list"
+}
+
+// newTab is the device's Open articles choice: true, the default, to open an article in a new tab, the list staying
+// where it was; false in the tab it's read in. A cookie from before New tab was the default says "tab", which means
+// the same.
+func newTab(r *http.Request) bool {
+	c, err := r.Cookie("open")
+	return err != nil || c.Value != "same"
 }
 
 // siteImages is the device's Images choice: true to have the images from the sites, not from Courant's cache.

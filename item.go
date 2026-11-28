@@ -65,13 +65,8 @@ func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 		if summary == "" { // a description can be just an image; only then the whole article
 			summary = plain(it.Content)
 		}
-		guid := cmp.Or(it.GUID, link)
-		if len(guid) > maxGUID { // by its hash: an item stored under the long one is still found by its link
-			sum := sha256.Sum256([]byte(guid))
-			guid = "sha256:" + hex.EncodeToString(sum[:])
-		}
 		items = append(items, newItem{
-			GUID:      guid,
+			GUID:      itemGUID(it.GUID, link),
 			Title:     clip(cmp.Or(plain(it.Title), "(untitled)"), maxTitle),
 			Link:      link,
 			Summary:   clip(summary, maxSummary),
@@ -80,6 +75,17 @@ func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 		})
 	}
 	return items
+}
+
+// itemGUID is the id an item is stored under: its own, or else its link; one past maxGUID goes by its hash, and an
+// item stored under the long one is still found by its link.
+func itemGUID(guid, link string) string {
+	guid = cmp.Or(guid, link)
+	if len(guid) > maxGUID {
+		sum := sha256.Sum256([]byte(guid))
+		guid = "sha256:" + hex.EncodeToString(sum[:])
+	}
+	return guid
 }
 
 // resolve makes ref absolute against base; it returns "" unless the result is an http or https URL, of maxAddr bytes

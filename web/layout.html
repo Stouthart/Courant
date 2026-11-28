@@ -14,7 +14,8 @@
 <link rel="icon" href="/static/favicon.png?v={{.V}}" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{.V}}">
 <link rel="stylesheet" href="/static/style.css?v={{.V}}">
-<title>Courant › {{with .Parent}}{{.}} › {{end}}{{.Title}}</title>
+{{if eq .Path "/settings"}}<link rel="stylesheet" href="/static/settings.css?v={{.V}}">
+{{end}}<title>Courant › {{with .Parent}}{{.}} › {{end}}{{.Title}}</title>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -46,7 +47,7 @@
 {{end}}</nav>
 {{with .Logo}}<div class="side-logo"><img src="{{.}}" alt="Logo"></div>
 {{end}}</div>
-<div class="side-foot"><a{{if .Settings}} class="on"{{if ne .Path "/settings"}} aria-current="true"{{end}}{{end}} href="{{.SettingsLink}}" accesskey="," title="{{if eq .Path "/settings"}}Close Settings{{else}}Settings{{end}}{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥,"><span class="art">{{template "i-settings"}}</span><span class="txt"><span class="t">Settings</span>{{with .Failing}}<span class="meta err">{{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing</span>{{else}}<span class="meta">Courant {{version}}</span>{{end}}</span></a></div>
+<div class="side-foot"><a{{if .Settings}} class="on"{{if ne .Path "/settings"}} aria-current="true"{{end}}{{end}} href="{{.SettingsLink}}" accesskey="," title="{{if eq .Path "/settings"}}Close Settings{{else}}Settings{{end}}{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥,"><span class="art">{{template "i-settings"}}</span><span class="txt"><span class="t">Settings</span>{{with .Failing}}<span class="meta err">{{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing</span>{{else}}<span class="meta">Courant {{version}}</span>{{end}}</span></a>{{if .Failing}}<form class="again" method="post" action="/feeds/check-failing"><input type="hidden" name="back" value="{{or .Here .Path}}"><button class="icon warn spin" title="Check failing feeds" aria-label="Check failing feeds">{{template "i-refresh"}}</button></form>{{end}}</div>
 </aside>{{end}}
 
 {{/* The app's icon, its middle as a launcher shows it: before the name in the sidebar, and leading the header without

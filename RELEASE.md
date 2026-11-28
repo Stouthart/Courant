@@ -1,8 +1,19 @@
-<!-- 3.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.2 - November 2026
+
+- **Favorites as a file:** the Feeds page has **Favorites** below OPML. **Export** downloads your favorites as an RSS file, which any reader opens: each article with the feed it came from and when you made it a favorite. **Import** puts them back without touching what's there: a favorite stays as it is, an article Courant has becomes one, and one older than 30 days comes back from the file, as read. A favorite whose feed isn't in Courant is skipped and counted, so import the OPML first.
+- **Search operators:** a minus right before a word or a quoted phrase leaves out the articles that have it, and `OR` in capitals between two takes either: `moog OR korg sequencer -review`. Everything else works as before.
+- **Open articles:** an article opens in a new tab, so the list stays where it was; Settings can have it open in the same tab, on this device.
+- **Settings' choices:** each row of choices is one track, the chosen one a pill on it, which moves to a new choice in a moment, still without a script. Beside the sidebar, which has the version at its foot, Settings' last line has the copyright alone.
+- **Imports kept small:** an OPML or a favorites file may be 2 MB (OPML's was 4), and bring 1,000 feeds or 2,000 favorites at most; a larger file is refused, and nothing of it comes in. What an import did shows in its own card, where the page comes back to, and each Export and Import has a name of its own for a screen reader. Both exports download as a plain file.
+- **Sturdier:** the time zones are in every build, whatever its flags, so times can't fall back to UTC unnoticed; a feed's Remove says its favorites go with it; a logo too large says so however large it is; and an import's own failure is told apart from a file that isn't what it should be. A feed that comes from another address than before, moved for good or redirected for the moment, is read whole from there, so the links and images it gives relative to its own address lead to the right place; a feed that moved for good has its new address in the backup of the feeds too. **Refresh** leaves a failing feed alone also when that feed has just come due. An OPML import comes in whole or not at all, and makes no folder for feeds you already have.
+- **Check failing feeds from the sidebar:** while a feed fails, Settings' row at the sidebar's foot has an icon at its end, in the red of the count beside it, under the pointer or the keyboard and always on a touch screen: it checks the failing feeds again at once and comes back to the page you were on.
+- **A line under the header:** the header has a bottom line, a shade off the sidebar's color so it shows on the page: darker in light mode, lighter in dark mode.
 
 ## 3.1 - November 2026
 
