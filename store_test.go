@@ -187,6 +187,42 @@ func TestUpdateFeed(t *testing.T) {
 	}
 }
 
+func TestQuietClockAfterAddressEdit(t *testing.T) {
+	st := newTestStore(t)
+	id := mustFeed(t, st, sql.NullInt64{}, "https://example.com/old")
+	old := time.Now().Add(-quietAfter - time.Hour).Unix()
+	if _, err := st.db.Exec(`UPDATE feeds SET last_new = ?, last_ok = ? WHERE id = ?`,
+		old, time.Now().Unix(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.updateFeed(id, "Renamed", "https://example.com/old", sql.NullInt64{}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.feedList(id)
+	if err != nil || len(rows) != 1 || !rows[0].Quiet || rows[0].LastNew != old {
+		t.Fatalf("a name change reset the quiet clock: %+v, %v", rows, err)
+	}
+	start := time.Now().Unix()
+	if err := st.updateFeed(id, "Replaced", "https://example.com/new", sql.NullInt64{}); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := st.getFeed(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd.LastOK = time.Now().Unix()
+	if _, err := st.saveFeed(fd, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = st.feedList(id)
+	if err != nil || len(rows) != 1 || rows[0].Quiet || rows[0].LastNew < start {
+		t.Fatalf("the new address inherited the old quiet clock: %+v, %v", rows, err)
+	}
+	if totals, err := st.feedTotals(); err != nil || totals.Quiet != 0 {
+		t.Errorf("Settings still calls the new address quiet: %+v, %v", totals, err)
+	}
+}
+
 // TestOPMLWhole: an OPML file with more after </opml> (a second document, the start of one, text, a second <?xml?>)
 // is refused whole, not one of its feeds added; white space, comments and other processing instructions are fine.
 func TestOPMLWhole(t *testing.T) {
@@ -908,7 +944,8 @@ func TestMigrateCounts(t *testing.T) {
 	}
 	before := strings.Replace(schema, "  last_ok    INTEGER NOT NULL DEFAULT 0,    -- unix time\n"+
 		"  total      INTEGER NOT NULL DEFAULT 0,    -- its items, and\n"+
-		"  unread     INTEGER NOT NULL DEFAULT 0     -- its unread ones in the window (unread_since): both kept by countTriggers\n",
+		"  unread     INTEGER NOT NULL DEFAULT 0,    -- its unread ones in the window (unread_since): both kept by countTriggers\n"+
+		"  last_new   INTEGER NOT NULL DEFAULT 0     -- unix time of the last check that added an article, or of the feed's start\n",
 		"  last_ok    INTEGER NOT NULL DEFAULT 0\n", 1)
 	if strings.Contains(before, "total      INTEGER") {
 		t.Fatal("the schema's total and unread lines changed; update this test")
@@ -1315,4 +1352,125 @@ func TestUnreadWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("nothing left in the window")
+}
+
+// TestQuietClock opens a database from before the quiet clock (3.2): the column comes with every feed counting from
+// now, once; opened again, the clock isn't started over.
+func TestQuietClock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := strings.Replace(schema, "DEFAULT 0,    -- its unread ones in the window (unread_since): both kept by countTriggers\n"+
+		"  last_new   INTEGER NOT NULL DEFAULT 0     -- unix time of the last check that added an article, or of the feed's start\n",
+		"DEFAULT 0\n", 1)
+	if strings.Contains(before, "last_new") {
+		t.Fatal("the schema's last_new line changed; update this test")
+	}
+	if _, err := old.Exec(before + `INSERT INTO feeds (title, url) VALUES ('A', 'https://example.com/a'), ('B', 'https://example.com/b');
+		PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	start := time.Now().Unix()
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var low, high, version int64
+	st.db.QueryRow(`SELECT MIN(last_new), MAX(last_new), (SELECT user_version FROM pragma_user_version) FROM feeds`).Scan(&low, &high, &version)
+	if low < start || high > time.Now().Unix() || version != 2 {
+		t.Errorf("after the upgrade: last_new %d to %d (started %d), user_version %d", low, high, start, version)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET last_new = 5`); err != nil {
+		t.Fatal(err)
+	}
+	st.close()
+	st, err = openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.close()
+	st.db.QueryRow(`SELECT MAX(last_new) FROM feeds`).Scan(&high)
+	if high != 5 {
+		t.Errorf("opened again, the clock started over: %d", high)
+	}
+}
+
+// TestQuietFeeds checks what a quiet feed is: one that answers and gave no new article for quietAfter, twice what
+// Courant keeps; a new article starts the clock anew, and the page, the folder and Settings say so.
+func TestQuietFeeds(t *testing.T) {
+	if quietAfter != 2*keepFor {
+		t.Fatalf("a quiet feed waits %v, want twice the %v kept", quietAfter, keepFor)
+	}
+	st := newTestStore(t)
+	news := mustFolder(t, st, "News")
+	quiet := mustFeed(t, st, news, "https://example.com/quiet")
+	recent := mustFeed(t, st, news, "https://example.com/recent")
+	failing := mustFeed(t, st, news, "https://example.com/failing")
+	never := mustFeed(t, st, news, "https://example.com/never")
+	fresh := mustFeed(t, st, news, "https://example.com/fresh")
+	now := time.Now()
+	old := now.Add(-quietAfter - time.Hour).Unix()
+	if _, err := st.db.Exec(`UPDATE feeds SET last_ok = ?1, last_new = ?2 WHERE id = ?3`, now.Unix(), old, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET last_ok = ?1, last_new = ?2 WHERE id = ?3`, now.Unix(), now.Add(-quietAfter+time.Hour).Unix(), recent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET last_ok = ?1, last_new = ?2, errors = 2 WHERE id = ?3`, now.Unix(), old, failing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET last_new = ?1 WHERE id = ?2`, old, never); err != nil { // never answered
+		t.Fatal(err)
+	}
+	// "fresh" is a feed just added: its clock starts at its start.
+	rows, err := st.feedList(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]bool{}
+	for _, r := range rows {
+		got[r.ID] = r.Quiet
+	}
+	if !got[quiet] || got[recent] || got[failing] || got[never] || got[fresh] {
+		t.Errorf("quiet feeds: %v (quiet %d, recent %d, failing %d, never answered %d, fresh %d)", got, quiet, recent, failing, never, fresh)
+	}
+	if tot, err := st.feedTotals(); err != nil || tot.Quiet != 1 {
+		t.Errorf("Settings' count: %+v, %v", tot, err)
+	}
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	days := fmt.Sprint(int(quietAfter / (24 * time.Hour)))
+	if page := get("/feeds"); !strings.Contains(page, `<p class="meta">No new article for `+days+` days</p>`) ||
+		strings.Count(page, "No new article for") != 1 || !strings.Contains(page, "5 feeds · 1 quiet") {
+		t.Errorf("the Feeds page doesn't mark just the quiet feed and its folder")
+	}
+	if page := get("/settings"); !strings.Contains(page, "5 feeds · 1 quiet · 0 unread") {
+		t.Error("Settings doesn't count the quiet feed")
+	}
+	// A new article starts the clock again; one the feed had already doesn't.
+	if n, err := st.addItems(quiet, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: now.Unix()}}); err != nil || n != 1 {
+		t.Fatalf("a new article: %d, %v", n, err)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET last_new = ? WHERE id = ?`, old, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.addItems(quiet, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: now.Unix()}}); err != nil || n != 0 {
+		t.Fatalf("the same article again: %d, %v", n, err)
+	}
+	if tot, _ := st.feedTotals(); tot.Quiet != 1 {
+		t.Errorf("an article the feed had already started the clock again: %+v", tot)
+	}
+	if _, err := st.addItems(quiet, []newItem{{GUID: "2", Title: "U", Link: "https://example.com/2", Published: now.Unix()}}); err != nil {
+		t.Fatal(err)
+	}
+	if tot, _ := st.feedTotals(); tot.Quiet != 0 {
+		t.Errorf("a new article didn't start the clock again: %+v", tot)
+	}
 }

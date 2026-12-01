@@ -5,7 +5,7 @@
 </div></header>
 <main class="cards" id="main" tabindex="-1">
 <section class="section">
-<div class="head"><h2>Feeds</h2>{{with .Totals}}{{with .Failing}}<span class="err">{{.}} failing</span>{{end}}<span class="meta">{{num .Feeds}} {{if eq .Feeds 1}}feed{{else}}feeds{{end}} · {{num .Unread}} unread · {{num .Read}} read</span>{{end}}</div>
+<div class="head"><h2>Feeds</h2>{{with .Totals}}{{with .Failing}}<span class="err">{{.}} failing</span>{{end}}<span class="meta">{{num .Feeds}} {{if eq .Feeds 1}}feed{{else}}feeds{{end}}{{with .Quiet}} · {{.}} quiet{{end}} · {{num .Unread}} unread · {{num .Read}} read</span>{{end}}</div>
 <p class="meta wide">Add, move and check your feeds, and import or export them as OPML, and your favorites as RSS.</p>
 {{/* While feeds fail: all of them checked again at once, as after an outage (Courant does that itself once its
    internet is back, when three sites or more had no answer), on a phone too, which has no Manage feeds. */}}

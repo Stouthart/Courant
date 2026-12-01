@@ -35,7 +35,8 @@ const feedsTable = `
   last_error TEXT NOT NULL DEFAULT '',
   last_ok    INTEGER NOT NULL DEFAULT 0,    -- unix time
   total      INTEGER NOT NULL DEFAULT 0,    -- its items, and
-  unread     INTEGER NOT NULL DEFAULT 0     -- its unread ones in the window (unread_since): both kept by countTriggers
+  unread     INTEGER NOT NULL DEFAULT 0,    -- its unread ones in the window (unread_since): both kept by countTriggers
+  last_new   INTEGER NOT NULL DEFAULT 0     -- unix time of the last check that added an article, or of the feed's start
 `
 
 const schema = `
@@ -163,9 +164,10 @@ type folder struct {
 type feedRow struct {
 	ID, FolderID                              int64
 	Folder, Title, URL, Site, LastError, Path string
-	Interval, Next, LastOK                    int64
+	Interval, Next, LastOK, LastNew           int64
 	Errors, Unread                            int
 	HasUnread                                 bool
+	Quiet                                     bool // it answers, and gave no new article for quietAfter
 }
 
 // folderRow is a folder as the feeds page lists it.
@@ -301,7 +303,35 @@ func migrate(db *sql.DB) error {
 	if err := addSearch(db); err != nil {
 		return err
 	}
-	return ownConditions(db)
+	if err := ownConditions(db); err != nil {
+		return err
+	}
+	return quietClock(db)
+}
+
+// quietClock starts, once, the clock a quiet feed is judged by (last_new): a feed added before it counts from now,
+// as Courant kept no record of when an article last came, so none is called quiet before quietAfter has passed. The
+// database's user_version says it is done: 2.
+func quietClock(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v >= 2 {
+		return err
+	}
+	var has bool
+	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('feeds') WHERE name = 'last_new'`).
+		Scan(&has); err != nil {
+		return err
+	}
+	if !has {
+		if _, err := db.Exec(`ALTER TABLE feeds ADD COLUMN last_new INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	if _, err := db.Exec(`UPDATE feeds SET last_new = ?`, time.Now().Unix()); err != nil {
+		return err
+	}
+	_, err := db.Exec(`PRAGMA user_version = 2`)
+	return err
 }
 
 // ownConditions drops, once, what the feeds have to ask "only if changed" (ETag, Last-Modified). A Courant up to 3.2
@@ -505,8 +535,8 @@ func (s *store) folderExists(id int64) (bool, error) {
 
 // addFeed adds a feed and returns its id; added is false when a feed with that URL was already there.
 func (s *store) addFeed(folder sql.NullInt64, title, url, site string) (id int64, added bool, err error) {
-	err = s.db.QueryRow(`INSERT INTO feeds (folder_id, title, url, site) VALUES (?, ?, ?, ?)
-		ON CONFLICT (url) DO NOTHING RETURNING id`, folder, title, url, site).Scan(&id)
+	err = s.db.QueryRow(`INSERT INTO feeds (folder_id, title, url, site, last_new) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (url) DO NOTHING RETURNING id`, folder, title, url, site, time.Now().Unix()).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = s.db.QueryRow(`SELECT id FROM feeds WHERE url = ?`, url).Scan(&id)
 		return id, false, err
@@ -522,7 +552,7 @@ func (s *store) getFeed(id int64) (feed, error) {
 }
 
 // updateFeed saves an edited feed. A new address starts the feed afresh, as a new feed: checked at once, its
-// older items arriving read. SQLite's UPDATE reads the old row in every expression, so url = ?3 compares with it.
+// quiet clock starting over. SQLite's UPDATE reads the old row in every expression, so url = ?3 compares with it.
 // A folder the feed leaves goes when no feed is left in it.
 func (s *store) updateFeed(id int64, title, url string, folder sql.NullInt64) error {
 	var old sql.NullInt64
@@ -538,8 +568,9 @@ func (s *store) updateFeed(id int64, title, url string, folder sql.NullInt64) er
 		errors     = CASE WHEN url = ?3 THEN errors ELSE 0 END,
 		last_error = CASE WHEN url = ?3 THEN last_error ELSE '' END,
 		last_ok    = CASE WHEN url = ?3 THEN last_ok ELSE 0 END,
+		last_new   = CASE WHEN url = ?3 THEN last_new ELSE ?5 END,
 		title = ?2, url = ?3, folder_id = ?4
-		WHERE id = ?1`, id, title, url, folder)
+		WHERE id = ?1`, id, title, url, folder, time.Now().Unix())
 	if err != nil || old == folder {
 		return err
 	}
@@ -697,6 +728,11 @@ func (s *store) addItems(feedID int64, items []newItem) (int, error) {
 		if n, _ := res.RowsAffected(); n == 1 {
 			added++
 		} else if _, err := update.Exec(feedID, it.GUID, it.Title, it.Summary, it.Image, it.Link); err != nil {
+			return 0, err
+		}
+	}
+	if added > 0 { // the quiet clock: a feed that gives articles isn't quiet
+		if _, err := tx.Exec(`UPDATE feeds SET last_new = ? WHERE id = ?`, time.Now().Unix(), feedID); err != nil {
 			return 0, err
 		}
 	}
@@ -974,7 +1010,7 @@ func (s *store) folders() (fs []folder, ns []feedName, allUnread int, err error)
 func (s *store) feedList(id int64) ([]feedRow, error) {
 	rows, err := s.ro.Query(`SELECT f.id, COALESCE(f.folder_id, 0), COALESCE(fo.name, ''), f.title, f.url, f.site,
 		  f.last_error, f.interval, f.next_check, f.last_ok, f.errors, f.unread,
-		  EXISTS (SELECT 1 FROM items i WHERE i.feed_id = f.id AND i.read = 0)
+		  EXISTS (SELECT 1 FROM items i WHERE i.feed_id = f.id AND i.read = 0), f.last_new
 		FROM feeds f LEFT JOIN folders fo ON fo.id = f.folder_id
 		WHERE ?1 = 0 OR f.id = ?1
 		ORDER BY f.errors = 0, fo.name COLLATE NOCASE, f.title COLLATE NOCASE`, id)
@@ -983,13 +1019,15 @@ func (s *store) feedList(id int64) ([]feedRow, error) {
 	}
 	defer rows.Close()
 	var fs []feedRow
+	now := time.Now().Unix()
 	for rows.Next() {
 		var f feedRow
 		err := rows.Scan(&f.ID, &f.FolderID, &f.Folder, &f.Title, &f.URL, &f.Site, &f.LastError, &f.Interval, &f.Next,
-			&f.LastOK, &f.Errors, &f.Unread, &f.HasUnread)
+			&f.LastOK, &f.Errors, &f.Unread, &f.HasUnread, &f.LastNew)
 		if err != nil {
 			return nil, err
 		}
+		f.Quiet = f.Errors == 0 && f.LastOK > 0 && f.LastNew > 0 && now-f.LastNew >= int64(quietAfter/time.Second)
 		fs = append(fs, f)
 	}
 	return fs, rows.Err()
@@ -1002,8 +1040,9 @@ func (s *store) feedList(id int64) ([]feedRow, error) {
 func (s *store) feedTotals() (t totals, err error) {
 	var window int
 	err = s.ro.QueryRow(`SELECT COUNT(*), COALESCE(SUM(unread), 0), COALESCE(SUM(errors > 0), 0),
-		(SELECT COUNT(*) FROM items WHERE published > (SELECT at FROM unread_since)) FROM feeds`).
-		Scan(&t.Feeds, &t.Unread, &t.Failing, &window)
+		(SELECT COUNT(*) FROM items WHERE published > (SELECT at FROM unread_since)),
+		COALESCE(SUM(errors = 0 AND last_ok > 0 AND last_new > 0 AND last_new <= ?1), 0) FROM feeds`,
+		time.Now().Add(-quietAfter).Unix()).Scan(&t.Feeds, &t.Unread, &t.Failing, &window, &t.Quiet)
 	t.Read = max(0, window-t.Unread)
 	return t, err
 }

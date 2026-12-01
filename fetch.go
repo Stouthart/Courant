@@ -31,6 +31,7 @@ const (
 	maxInterval  = 6 * time.Hour    // a quiet feed at least this often
 	maxBackoff   = 24 * time.Hour   // a failing feed at least this often
 	keepFor      = 30 * 24 * time.Hour
+	quietAfter   = 2 * keepFor    // a feed that gave no new article for twice what Courant keeps is quiet (feedRow.Quiet)
 	unreadWindow = 24 * time.Hour // an unread item counts this long after it was published (moveUnreadWindow)
 	workers      = 8              // feeds checked at once, at most; one at a time per site (pass)
 	maxBody      = 16 << 20
@@ -603,6 +604,9 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 		// so nothing is taken for unchanged.
 		if resp.Request.Header.Get("If-None-Match") == "" && resp.Request.Header.Get("If-Modified-Since") == "" {
 			return 0, hint, 0, &statusError{resp.StatusCode, resp.Status}
+		}
+		if permanent { // a redirect that was temporary can become permanent while its feed stays unchanged
+			fd.URL = cmp.Or(resolve(nil, resp.Request.URL.String()), fd.URL)
 		}
 		return 0, hint, 0, nil
 	default:

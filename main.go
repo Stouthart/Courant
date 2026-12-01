@@ -19,7 +19,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "3.2"
+const version = "3.3"
 
 func main() {
 	addr := flag.String("addr", ":8843", "listen `address`")

@@ -187,6 +187,62 @@ func TestFeedRedirectForNowKeepsConditions(t *testing.T) {
 	}
 }
 
+func TestFeedRedirectBecomesPermanentWithoutNewBody(t *testing.T) {
+	st := newTestStore(t)
+	var moved atomic.Bool
+	var whole atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feed" {
+			code := http.StatusFound
+			if moved.Load() {
+				code = http.StatusMovedPermanently
+			}
+			http.Redirect(w, r, "/new/feed", code)
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		whole.Add(1)
+		w.Header().Set("ETag", `"v1"`)
+		io.WriteString(w, `<rss version="2.0"><channel><title>Feed</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(t.Context(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	defer f.tr.CloseIdleConnections()
+	id := mustFeed(t, st, mustFolder(t, st, "News"), server.URL+"/feed")
+	f.bk = &backups{st: st, dir: t.TempDir()}
+	f.bk.save()
+	for range 2 {
+		if err := f.checkNow(id); err != nil {
+			t.Fatal(err)
+		}
+		moved.Store(true)
+	}
+	f.bk.wait()
+	fd, err := st.getFeed(id)
+	if err != nil || fd.URL != server.URL+"/new/feed" {
+		t.Errorf("a permanent redirect with an unchanged body wasn't saved: %+v, %v", fd, err)
+	}
+	var opml bytes.Buffer
+	if err := writeOPML(&opml, st); err != nil || !strings.Contains(opml.String(), `xmlUrl="`+server.URL+`/new/feed"`) {
+		t.Errorf("the export keeps the old address: %s, %v", opml.String(), err)
+	}
+	names, err := f.bk.list()
+	if err != nil || len(names) == 0 {
+		t.Fatalf("no backup: %v", err)
+	}
+	file, err := os.ReadFile(filepath.Join(f.bk.dir, names[len(names)-1]))
+	if err != nil || !bytes.Contains(file, []byte(`xmlUrl="`+server.URL+`/new/feed"`)) {
+		t.Errorf("the backup keeps the old address: %s, %v", file, err)
+	}
+	if whole.Load() != 1 {
+		t.Errorf("an unchanged feed was downloaded %d times", whole.Load())
+	}
+}
+
 // TestFeedRedirectLeadsElsewhere checks that a redirect for the moment that leads to another address than before,
 // alone or behind a move for good, has the feed read again from there, though its bytes and its ETag are the same:
 // the conditions of the address before aren't asked of the new one, and the relative link follows.

@@ -270,15 +270,17 @@ func pickSrcset(set string) string {
 		u, desc := s, ""
 		if end := strings.IndexAny(s, " \t\n\r"); end >= 0 {
 			u, s = s[:end], s[end:]
-			if c := strings.IndexByte(s, ','); c >= 0 {
-				desc, s = s[:c], s[c+1:]
-			} else {
-				desc, s = s, ""
+			if !strings.HasSuffix(u, ",") { // a trailing comma ends an implicit 1x candidate, not its URL's commas
+				if c := strings.IndexByte(s, ','); c >= 0 {
+					desc, s = s[:c], s[c+1:]
+				} else {
+					desc, s = s, ""
+				}
 			}
 		} else {
 			s = ""
 		}
-		u, desc = strings.TrimSuffix(u, ","), strings.TrimSpace(desc)
+		u, desc = strings.TrimRight(u, ","), strings.TrimSpace(desc)
 		switch {
 		case strings.HasSuffix(desc, "w"):
 			if w, err := strconv.Atoi(strings.TrimSuffix(desc, "w")); err == nil && w > 0 && better(w, bestW) {

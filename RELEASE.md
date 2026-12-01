@@ -1,8 +1,16 @@
-<!-- 3.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.3 - December 2026
+
+- **Quiet feeds:** a feed that answers but gave no new article for 60 days, twice the 30 days Courant keeps articles, is called quiet. Its row on the Feeds page says "No new article for 60 days" in gray, its folder counts the quiet feeds in gray, and Settings' Feeds card counts them too, so you can remove what's gone silent. A failing feed keeps its red error instead, and Courant never removes a feed itself. The window is always twice the time Courant keeps articles: change one and the other follows. A feed counts from the check that last added an article, not from the date the article gives itself, and from the day it's added; the feeds you have now count from the upgrade, so the first ones show 60 days after it.
+- **Sturdier:** changing a feed's address by hand starts its quiet clock anew. A temporary redirect that becomes permanent has its new address saved and backed up even when the feed answers "not changed." An image's size choices keep the larger choice after one with no size named. Long names or addresses in Add feed's choices end in an ellipsis instead of widening the page.
+- **Chosen folder in the middle:** without the sidebar, the chip of the folder you opened scrolls itself to the middle of its row, with its neighbors on both sides, as far as the row's ends allow, in a browser that supports it, as Edge does, rather than waiting past the end of the row. Elsewhere the row starts at the left, as before.
+- **A first feed:** with no feed at all, All says "No feeds yet." and points to the Feeds page, where one is added or an OPML file imported, instead of "No unread articles." Once there is a feed, the empty list reads as before.
+- **Container image:** Courant is published as an image for `linux/amd64`, `linux/arm64` and `linux/arm/v7` at `ghcr.io/stouthart/courant`, as `3.3`, `3` and `latest`, built from the Dockerfile in this repository by a workflow on each version tag. It is the program alone, run as a user without rights, with its data in the volume `/data`; before it is published the workflow starts it once and has it finish a successful feed check over HTTPS. See Docker in the README.
 
 ## 3.2 - November 2026
 

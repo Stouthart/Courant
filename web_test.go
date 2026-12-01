@@ -663,6 +663,32 @@ func TestStaticAddresses(t *testing.T) {
 	}
 }
 
+// TestNoFeedsYet checks the empty list of a new install: with not one feed it says where to add the first, on All and
+// on Favorites it only says there are no articles; with a feed and no article it is the plain empty list again.
+func TestNoFeedsYet(t *testing.T) {
+	st := newTestStore(t)
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	hint := `<p class="empty">No feeds yet. Add one on the <a class="link" href="/feeds">Feeds page</a>, or import an OPML file there.</p>`
+	if page := get("/"); !strings.Contains(page, hint) || strings.Contains(page, "No unread articles.") {
+		t.Error("all, without a feed: no hint, or the plain empty list too")
+	}
+	if page := get("/favorites"); strings.Contains(page, "No feeds yet.") || !strings.Contains(page, `<p class="empty">No articles.</p>`) {
+		t.Error("Favorites, without a feed: not the plain empty list")
+	}
+	if page := get("/search?q=zzz"); strings.Contains(page, "No feeds yet.") {
+		t.Error("a search, without a feed: it shows the hint")
+	}
+	mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	if page := get("/"); strings.Contains(page, "No feeds yet.") || !strings.Contains(page, `<p class="empty">No unread articles.</p>`) {
+		t.Error("all, with a feed and no article: the hint stays, or not the plain empty list")
+	}
+}
+
 // TestHideRead checks Settings › Read articles: Hide, the default and the left one, leaves the read ones out of All,
 // a folder and a feed, and out of the counts the pager shows, but not out of Favorites; Show is the one choice kept
 // in a cookie; a cookie from before, "hide", still hides; an unknown value is refused.

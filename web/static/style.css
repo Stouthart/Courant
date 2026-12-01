@@ -480,8 +480,16 @@ input[type="file"]::file-selector-button {
 .chip span { color: var(--text2); }
 
 /* A chosen chip; its count stays gray. A chosen segment (Settings) has the same wash and edge, as a pill on its row's
-   track (below). */
-.chip.on { background: var(--chosen); border-color: var(--accent); color: var(--accent-text); }
+   track (below). Each folder is a new page, whose chips start at the left: the chosen one scrolls itself into view,
+   to the middle of the row as far as the row's ends allow (scroll-snap-align, sideways alone; the row doesn't snap),
+   where the browser knows scroll-initial-target (Chromium); where it doesn't, the row stays as it was. */
+.chip.on {
+  background: var(--chosen);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  scroll-initial-target: nearest;
+  scroll-snap-align: none center;
+}
 
 /* Favorites, the heart before All: a round chip with an icon in place of a name, an outline also while chosen, when
    it's green (below). */
@@ -829,6 +837,19 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 .below { margin-top: var(--gap); } /* a block below a row of forms: the logo's Show and Hide */
 
 .choices { margin-bottom: 12px; }
+
+/* A discovered feed without a title shows its address: even a long one stays inside the Add card. */
+#add { min-width: 0; }
+
+.choices form { max-width: 100%; }
+
+.choices .pill {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .gap { margin: 12px 0 0; }
 

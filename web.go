@@ -63,6 +63,7 @@ type page struct {
 	NewTab     bool   // the device opens an article in a new tab (Settings)
 	List       bool   // the device shows the articles as a list, not as cards (Settings, or the header's toggle)
 	FeedCount  int    // All's or a folder's feeds, which its heading counts; 0 elsewhere
+	NoFeeds    bool   // not one feed yet: an empty list says where to add the first
 	SiteImages bool   // the device has its images from the sites, not from Courant (Settings)
 	Search     bool   // the search page; Folder is the folder it searches, 0 for all
 	Query      string // its words, as typed
@@ -92,6 +93,7 @@ type page struct {
 	FavNote    string     // and a favorites import's, in its
 	Err        string     // what went wrong with a form
 	Groups     []group    // the feeds page's folders with their feeds
+	QuietDays  int        // how many days without a new article make a feed quiet (quietAfter), for its note
 	Open       string     // the group to show open, from ?open=
 	Back       string     // where an edit page's back arrow goes, or the page a search was opened on
 	Totals     totals     // the Settings page's Feeds card
@@ -409,6 +411,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	p.NoFeeds = len(names) == 0
 	// A device that hides read articles has them left out of every page but Favorites, where nearly all are read,
 	// and a search, which looks for read ones too.
 	sc.unread = !sc.favorites && !p.Search && hideRead(r)
@@ -619,7 +622,7 @@ func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 
 // totals are what the Settings page's Feeds card counts, which no other page adds up: every feed, every unread
 // article (All leaves out the folders kept out of it) and the read ones of the same window, and the failing feeds.
-type totals struct{ Feeds, Unread, Read, Failing int }
+type totals struct{ Feeds, Unread, Read, Failing, Quiet int }
 
 // settings is the Settings page: the way to Feeds (from two columns up, as on a phone there's none), with the
 // totals, View, Read articles, Images with the cache's size, and Appearance.

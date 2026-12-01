@@ -84,6 +84,7 @@ type group struct {
 	InAll                  bool  // false: its articles are left out of All
 	Feeds                  []feedRow
 	Count, Unread, Failing int
+	Quiet                  int  // the feeds that answer and gave no new article for quietAfter
 	HasUnread              bool // any of its feeds has an unread article, older ones too: Mark as read shows
 }
 
@@ -153,6 +154,7 @@ func (w *web) feedsPage(r *http.Request) (page, error) {
 	for i := range p.Feeds {
 		p.Feeds[i].Path = paths[p.Feeds[i].ID].Path
 	}
+	p.QuietDays = int(quietAfter / (24 * time.Hour))
 	byFolder := map[int64][]feedRow{}
 	for _, f := range p.Feeds {
 		byFolder[f.FolderID] = append(byFolder[f.FolderID], f)
@@ -164,6 +166,9 @@ func (w *web) feedsPage(r *http.Request) (page, error) {
 			g.HasUnread = g.HasUnread || f.HasUnread
 			if f.Errors > 0 {
 				g.Failing++
+			}
+			if f.Quiet {
+				g.Quiet++
 			}
 		}
 		p.Groups = append(p.Groups, g)

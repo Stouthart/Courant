@@ -18,13 +18,14 @@
 </form>
 </section>
 {{range .Groups}}<details class="group" id="{{.Key}}" name="folders"{{if eq .Key $.Open}} open{{end}}>
-<summary><span class="gname">{{.Name}}</span>{{if .Failing}}<span class="err">{{.Failing}} failing</span>{{end}}<span class="meta">{{.Count}} {{if eq .Count 1}}feed{{else}}feeds{{end}}{{if .Unread}} · {{num .Unread}} unread{{end}}{{if not .InAll}} · <span class="err">not in All</span>{{end}}</span>{{template "i-expand"}}</summary>
+<summary><span class="gname">{{.Name}}</span>{{if .Failing}}<span class="err">{{.Failing}} failing</span>{{end}}<span class="meta">{{.Count}} {{if eq .Count 1}}feed{{else}}feeds{{end}}{{if .Unread}} · {{num .Unread}} unread{{end}}{{if .Quiet}} · {{.Quiet}} quiet{{end}}{{if not .InAll}} · <span class="err">not in All</span>{{end}}</span>{{template "i-expand"}}</summary>
 {{range .Feeds}}<div class="row" id="feed-{{.ID}}">
 <div class="info">
 <div class="name"><a href="{{.Path}}">{{.Title}}</a>{{if .Unread}}<span class="meta">{{num .Unread}} unread</span>{{end}}</div>
 {{if .Errors}}<p class="err">{{.LastError}} · failed {{.Errors}}× · last OK {{if .LastOK}}{{ago .LastOK}}{{else}}never{{end}}</p>
 {{else}}<p class="meta">every {{every .Interval}} · next {{when .Next}} · last OK {{if .LastOK}}{{ago .LastOK}}{{else}}never{{end}}</p>
-{{end}}</div>
+{{if .Quiet}}<p class="meta">No new article for {{$.QuietDays}} days</p>
+{{end}}{{end}}</div>
 <a class="icon" href="/feeds/{{.ID}}" title="Edit" aria-label="Edit {{.Title}}">{{template "i-edit"}}</a>
 </div>
 {{end}}{{if .ID}}<div class="folder">

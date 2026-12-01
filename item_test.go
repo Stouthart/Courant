@@ -65,6 +65,9 @@ func TestPickSrcset(t *testing.T) {
 		"a.jpg 1x, b.jpg 2x, c.jpg 3x":        "b.jpg", // densities: 2x
 		"a.jpg 1x, c.jpg 1.5x":                "c.jpg", // no 2x: the highest
 		"a.jpg":                               "a.jpg", // no descriptor
+		"a.jpg, b.jpg 2x":                     "b.jpg", // the first candidate has an implicit 1x
+		"a.jpg, b.jpg 1.5x":                   "b.jpg",
+		"a.jpg, b.jpg, c.jpg 2x":              "c.jpg",
 		"https://x/w_300,h_200/a.jpg 300w, https://x/w_800,h_450/a.jpg 800w": "https://x/w_800,h_450/a.jpg",
 	} {
 		if got := pickSrcset(in); got != want {

@@ -1,0 +1,12 @@
+.git
+.github
+.gitignore
+build.nosync
+data.nosync
+docs
+Icon
+*.md
+*_test.go
+*.db
+*.db-*
+.DS_Store

@@ -1,0 +1,96 @@
+# The container image: built on a version tag (3.3, 3.4, ...) and pushed to ghcr.io/<owner>/courant as 3.3, 3 and
+# latest, for linux/amd64, linux/arm64 and linux/arm/v7. Run by hand it builds only, or with the box ticked pushes the
+# tag "test". Only Docker on the runner is used: no third-party action, so nothing here to pin or to trust.
+
+name: Image
+
+on:
+  push:
+    tags: ["[0-9]*.[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push the image as the tag test, instead of only building it
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
+    steps:
+      - name: Source
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src
+
+      - name: Builder
+        run: docker buildx create --name courant --driver docker-container --use
+
+      # The image for this runner's platform is started once before anything is pushed: it answers, runs as the
+      # user it should, reads a feed over HTTPS (the certificates are in it), and writes the database to its volume.
+      - name: Smoke test
+        working-directory: src
+        run: |
+          set -eu
+          docker buildx build --platform linux/amd64 --load -t courant:smoke .
+          docker volume create courant-smoke >/dev/null
+          docker run -d --name courant-smoke -p 8843:8843 -v courant-smoke:/data courant:smoke -delay 1s
+          up=""
+          for _ in $(seq 1 30); do
+            if curl -fs -o /dev/null http://127.0.0.1:8843/; then up=yes; break; fi
+            sleep 1
+          done
+          [ -n "$up" ] || { docker logs courant-smoke; echo "it doesn't answer" >&2; exit 1; }
+          [ "$(docker inspect -f '{{.Config.User}}' courant-smoke)" = 65532:65532 ] || { echo "not the user it should be" >&2; exit 1; }
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Sec-Fetch-Site: same-origin' \
+            --data-urlencode "url=https://github.com/${GITHUB_REPOSITORY}/commits/main.atom" http://127.0.0.1:8843/feeds/add)"
+          [ "$code" = 303 ] || { docker logs courant-smoke; echo "adding a feed gave $code, not 303" >&2; exit 1; }
+          # Require a successful check: an unchecked or failing feed also says "last OK", followed by "never".
+          # (An article older than a day comes in unread but isn't counted, so the proof is this line, not a card.)
+          ok='<p class="meta">Checked every .*last OK (just now|[0-9]+[mhd] ago)</p>'
+          fetched=""
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8843/feeds/1 | grep -Eq "$ok"; then fetched=yes; break; fi
+            sleep 1
+          done
+          if [ -z "$fetched" ]; then
+            docker logs courant-smoke
+            curl -s http://127.0.0.1:8843/feeds/1 | sed 's/<[^>]*>/ /g' | tr -s ' \n' ' ' | cut -c1-700
+            echo
+            echo "the feed was not read over HTTPS" >&2
+            exit 1
+          fi
+          docker cp courant-smoke:/data/courant.db /tmp/smoke.db
+          [ -s /tmp/smoke.db ] || { echo "no database on the volume" >&2; exit 1; }
+          echo "smoke test passed: the feed read over HTTPS, database $(wc -c < /tmp/smoke.db) bytes on the volume"
+
+      - name: Log in
+        if: github.event_name == 'push' || inputs.push
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build
+        working-directory: src
+        run: |
+          set -eu
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          version="$(sed -n 's/^const version = "\(.*\)"$/\1/p' main.go)"
+          tags=""
+          push=""
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # a tag is a version: it must be the one the program says, or a wrong image would carry the name
+            [ "$GITHUB_REF_NAME" = "$version" ] || { echo "tag $GITHUB_REF_NAME, but main.go says $version" >&2; exit 1; }
+            tags="-t $image:$version -t $image:${version%%.*} -t $image:latest"
+            push=--push
+          elif [ "${{ inputs.push }}" = true ]; then
+            tags="-t $image:test"
+            push=--push
+          fi
+          # shellcheck disable=SC2086 # the tags are words on purpose
+          docker buildx build --platform "$PLATFORMS" $tags $push --provenance=false \
+            --build-arg "VERSION=$version" --build-arg "REVISION=$(git rev-parse HEAD)" \
+            --build-arg "CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" .

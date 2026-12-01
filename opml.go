@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 )
 
 type outline struct {
@@ -84,10 +85,10 @@ func readOPML(st *store, r io.Reader, limit int) (int, error) {
 						return err
 					}
 				}
-				res, err := tx.Exec(`INSERT INTO feeds (folder_id, title, url, site)
-					SELECT (SELECT id FROM folders WHERE ?1 <> '' AND name = ?1 COLLATE NOCASE), ?2, ?3, ?4
+				res, err := tx.Exec(`INSERT INTO feeds (folder_id, title, url, site, last_new)
+					SELECT (SELECT id FROM folders WHERE ?1 <> '' AND name = ?1 COLLATE NOCASE), ?2, ?3, ?4, ?5
 					WHERE NOT EXISTS (SELECT 1 FROM feeds WHERE url = ?3)`,
-					folder, cmp.Or(name, short(xmlURL, maxName)), xmlURL, resolve(nil, o.HTMLURL))
+					folder, cmp.Or(name, short(xmlURL, maxName)), xmlURL, resolve(nil, o.HTMLURL), time.Now().Unix())
 				if err != nil {
 					return err
 				}
