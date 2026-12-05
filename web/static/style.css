@@ -28,7 +28,7 @@
   --top: max(10px, env(safe-area-inset-top)); /* above the header's row of 40px icons, 10px below it */
   --foot: max(16px, env(safe-area-inset-bottom)); /* below the page and Settings in the sidebar, as the sides */
   /* The header's height without the chips: its top padding (more under a notch), the 40px icon row, 10px and its
-     1px border. What a page jumps to (#…) lands below it, where its first card sits (--lead). */
+     1px border. What a page jumps to (#…) lands below it, where its first card sits, a gap on. */
   --head: calc(var(--top) + 51px);
 }
 
@@ -74,7 +74,6 @@ form { margin: 0; }
   --cw: calc(var(--n) * var(--tile) + (var(--n) - 1) * var(--gap));
   --rw: min(var(--cw), 3 * var(--tile) + 2 * var(--gap));
   --pl: var(--gap);
-  --lead: calc(var(--gap) + 5px); /* where Folders is drawn: a gap, and its letters' place in their 20px line (15px) */
   --chips: 0px; /* the chips' or the search bar's row under the header, where there is one: a jump clears it too */
   display: grid;
   grid-template-columns: var(--side) minmax(0, 1fr);
@@ -119,7 +118,14 @@ form { margin: 0; }
    corners and 12px to its text. */
 .side-head .brand { display: inline-flex; align-items: center; gap: 12px; }
 
-.mark { flex: none; width: 28px; height: 28px; border-radius: 7px; }
+.mark { flex: none; position: relative; width: 28px; height: 28px; border-radius: 7px; }
+
+/* In dark mode it's 1px lower: on a dark device with Appearance at System, or with Appearance at Dark. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .mark { top: 1px; }
+}
+
+:root[data-theme="dark"] .mark { top: 1px; }
 
 .side-body { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 0 var(--gap) 0 var(--l); }
 
@@ -142,10 +148,11 @@ form { margin: 0; }
 
 .logo-preview { max-width: var(--tile); margin: 0 0 var(--gap); } /* in Settings: as wide as in the sidebar */
 
-/* The folders' name, as high as the first row of cards, --gap below the header, and over the folders'
-   pictures: the card's hairline and the rows' 8px in (9px). */
+/* The folders' name, as high as the first row of cards, --gap below the header as drawn (its letters start 5px
+   into their 20px line, so its margin is that much less), and over the folders' pictures: the card's hairline and
+   the rows' 8px in (9px). */
 .side h2 {
-  margin: var(--gap) 0 8px;
+  margin: calc(var(--gap) - 5px) 0 8px;
   padding-left: 9px;
   line-height: 20px;
   color: var(--text2);
@@ -457,7 +464,7 @@ input[type="file"]::file-selector-button {
   z-index: 1;
   max-width: calc(var(--cw) + var(--pl) + var(--r));
   margin: 0 auto;
-  padding: var(--lead) var(--r) var(--gap) var(--pl);
+  padding: var(--gap) var(--r) var(--gap) var(--pl);
   background: var(--bg);
 }
 
@@ -512,7 +519,7 @@ input[type="file"]::file-selector-button {
 .grid {
   max-width: calc(var(--cw) + var(--pl) + var(--r));
   margin: 0 auto calc(-1 * var(--gap)); /* takes back the last row's card margin (see .card) */
-  padding: var(--lead) var(--r) 0 var(--pl);
+  padding: var(--gap) var(--r) 0 var(--pl);
   display: grid;
   column-gap: var(--gap);
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
@@ -534,7 +541,7 @@ input[type="file"]::file-selector-button {
   background: var(--card);
   border: 1px solid transparent; /* no edge: its ground sets it apart; the 1px kept, so nothing moves */
   border-radius: 12px;
-  scroll-margin-top: calc(var(--head) + var(--chips) + var(--lead)); /* after its heart, #c<id> */
+  scroll-margin-top: calc(var(--head) + var(--chips) + var(--gap)); /* after its heart, #c<id> */
 }
 
 .card img {
@@ -573,7 +580,8 @@ input[type="file"]::file-selector-button {
 
 /* Favorites: a heart at the end of the source line, drawn by a mask, so a card's markup is a bare button. With a
    pointer it shows while the card is hovered, and stays on a favorite; on a touch screen a favorite shows it, as a
-   sign only (a tap goes on to the article), and other cards don't. It's green, Courant's own color, for what you
+   sign only (a tap goes on to the article), other cards don't, and a swipe brings the heart to tap (.swipe, below).
+   Favorites itself (.favs) shows no such sign: every card there is one. It's green, Courant's own color, for what you
    keep, also under the pointer, as the click would make it; Favorites' chip and row are green as well (above). */
 .card .fav {
   display: none;
@@ -585,7 +593,7 @@ input[type="file"]::file-selector-button {
 }
 
 /* The heart is drawn on a layer of its own: a mask on the button itself would hide its focus ring too. */
-.card .fav::before {
+.card .fav::before, .card .swipe::before {
   content: "";
   display: block;
   width: 100%;
@@ -596,7 +604,7 @@ input[type="file"]::file-selector-button {
 
 .card .fav.on { color: var(--green); }
 
-.card .fav.on::before {
+.card .fav.on::before, .card .swipe.on::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/%3E%3C/svg%3E");
 }
 
@@ -607,7 +615,7 @@ input[type="file"]::file-selector-button {
 }
 
 @media (hover: none) {
-  .card .fav.on { display: block; pointer-events: none; }
+  .grid:not(.favs) .fav.on { display: block; pointer-events: none; }
 }
 
 /* An article you opened stays: its title grays at once (:visited, no script needed), and from the next load on, its
@@ -664,6 +672,53 @@ input[type="file"]::file-selector-button {
   background: linear-gradient(var(--bg), var(--bg)) bottom / 100% 1px no-repeat border-box, var(--card);
 }
 
+/* On a touch screen a card, in either view, slides: a swipe to the left brings a heart into view beside it, and a tap
+   on that keeps the article, or takes a favorite out. No script: the card scrolls sideways and snaps to itself or to
+   the heart, on the favorites' wash. A swipe past either end stays in the card, so it doesn't turn the page. */
+.card .swipe { display: none; }
+
+@media (hover: none) {
+  .card {
+    grid-template-columns: 100% 72px;
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .card img, .card .text { grid-column: 1; scroll-snap-align: start; }
+
+  .card .swipe {
+    display: grid;
+    grid-area: 1 / 2 / 3;
+    place-items: center;
+    background: var(--chosen-green);
+    color: var(--green);
+    scroll-snap-align: end;
+  }
+
+  .card .swipe::before { width: 24px; height: 24px; }
+
+  .card .swipe:focus-visible { outline-offset: -2px; }
+
+  /* A row: its picture's column, the rest of the row's width for the text, and the heart past the row's end. The heart
+     is 56px here: a swipe then takes the picture just out of sight, and the text stays whole. */
+  .rows .card {
+    grid-template-columns: 60px calc(100% - 60px) 56px;
+    column-gap: 0;
+    padding-right: 0;
+    scroll-padding-left: 8px;
+  }
+
+  .rows .card:not(:has(img))::before { grid-area: 1 / 1; scroll-snap-align: start; }
+
+  .rows .card img { grid-row: 1; }
+
+  .rows .card .text { grid-row: 1; padding-right: 16px; scroll-snap-align: none; }
+
+  .rows .card .swipe { grid-area: 1 / 3; align-self: stretch; margin: -8px 0; }
+}
+
 .meta { margin: 0; color: var(--text2); font-size: 13px; }
 
 .sum {
@@ -688,14 +743,14 @@ input[type="file"]::file-selector-button {
 .cards {
   max-width: calc(var(--rw) + var(--pl) + var(--r));
   margin: 0 auto;
-  padding: var(--lead) var(--r) 0 var(--pl);
+  padding: var(--gap) var(--r) 0 var(--pl);
   display: grid;
   gap: 8px;
 }
 
 /* What the Feeds page comes back to: a folder (#folder-…), a feed (#feed-N), or the OPML or the Favorites card
    (#opml, #favorites). */
-.group, .row, .section { scroll-margin-top: calc(var(--head) + var(--lead)); }
+.group, .row, .section { scroll-margin-top: calc(var(--head) + var(--gap)); }
 
 /* A feed in its folder's card: a row under 1px of the page's ground (rather than a line, as in the List view), its
    edit pencil at the end. */
@@ -957,7 +1012,6 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
     --pl: var(--l);
     --cw: 100cqw;
     --rw: 100cqw; /* the List view, Settings and Feeds fill the width too */
-    --lead: var(--gap);
     --chips: 50px;
   }
   .side, .desk { display: none; } /* .desk: only with the sidebar, as the back arrows: a phone has the app's icon */

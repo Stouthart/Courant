@@ -1,8 +1,13 @@
-<!-- 3.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.4 - December 2026
+
+- **Favorites on a touch screen:** swipe a card to the left, in the Cards or the List view, and a heart comes into view beside it: tap it to keep the article, or to take a favorite out. The card settles closed or on the heart, and a swipe past either end stays in the card rather than turning the browser's page. A favorite shows its filled heart without a swipe, except on Favorites, where every card is one. No script is involved.
+- **Alignment:** beside the sidebar the page starts as close below the header as it does without it, with the sidebar's **Folders** level with it, and in dark mode the app's icon sits 1px lower beside its name.
 
 ## 3.3 - December 2026
 
