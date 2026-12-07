@@ -9,4 +9,6 @@ Icon
 *_test.go
 *.db
 *.db-*
+**/password
+**/.courant-write-*.tmp
 .DS_Store

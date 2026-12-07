@@ -1,0 +1,22 @@
+{{/* The sign-in and the setup are pages of one card each, with no sidebar or header, and no script: plain forms. Their
+   top is the same, with the page's own name in the tab. */}}
+{{define "sign-top"}}<!doctype html>
+<html lang="en"{{with .Theme}} data-theme="{{.}}"{{end}}>
+<head>
+{{template "head" .}}<meta name="robots" content="noindex">
+<title>Courant › {{.Title}}</title>
+</head>
+<body>
+<main class="sign" id="main">
+{{end}}
+
+{{define "login"}}{{template "sign-top" .}}<form class="sign-card" method="post" action="/login">
+<div class="sign-head">{{template "mark" "sign"}}<h1>Courant</h1></div>
+{{template "notes" .}}<input type="hidden" name="next" value="{{.Back}}">
+<label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" autofocus required maxlength="1000"></label>
+<button class="pill primary">Sign in</button>
+</form>
+</main>
+</body>
+</html>
+{{end}}

@@ -1,4 +1,4 @@
-# The container image: built on a version tag (3.3, 3.4, ...) and pushed to ghcr.io/<owner>/courant as 3.3, 3 and
+# The container image: built on a version tag (4.0, 4.1, ...) and pushed to ghcr.io/<owner>/courant as 4.0, 4 and
 # latest, for linux/amd64, linux/arm64 and linux/arm/v7. Run by hand it builds only, or with the box ticked pushes the
 # tag "test". Only Docker on the runner is used: no third-party action, so nothing here to pin or to trust.
 
@@ -31,8 +31,9 @@ jobs:
       - name: Builder
         run: docker buildx create --name courant --driver docker-container --use
 
-      # The image for this runner's platform is started once before anything is pushed: it answers, runs as the
-      # user it should, reads a feed over HTTPS (the certificates are in it), and writes the database to its volume.
+      # The image for this runner's platform is started once before anything is pushed: it answers, is closed until it
+      # is set up, takes the setup code from its log and a password, then lets that session in and no one else, runs as
+      # the user it should, reads a feed over HTTPS (the certificates are in it), and writes the database to its volume.
       - name: Smoke test
         working-directory: src
         run: |
@@ -47,7 +48,27 @@ jobs:
           done
           [ -n "$up" ] || { docker logs courant-smoke; echo "it doesn't answer" >&2; exit 1; }
           [ "$(docker inspect -f '{{.Config.User}}' courant-smoke)" = 65532:65532 ] || { echo "not the user it should be" >&2; exit 1; }
-          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Sec-Fetch-Site: same-origin' \
+          # Closed until a password is set; the code to set it is in the log.
+          closed="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8843/)"
+          [ "$closed" = "303 http://127.0.0.1:8843/setup" ] || { echo "not closed before the setup: $closed" >&2; exit 1; }
+          setup="$(docker logs courant-smoke 2>&1 | sed -n 's/.*Setup code: \([0-9a-f]*\).*/\1/p' | head -n 1)"
+          [ -n "$setup" ] || { docker logs courant-smoke; echo "no setup code in the log" >&2; exit 1; }
+          code="$(curl -s -o /dev/null -c /tmp/smoke.jar -w '%{http_code}' -X POST -H 'Sec-Fetch-Site: same-origin' \
+            --data-urlencode "token=$setup" --data-urlencode 'password=smoke test password' \
+            --data-urlencode 'again=smoke test password' http://127.0.0.1:8843/setup)"
+          [ "$code" = 303 ] || { docker logs courant-smoke; echo "the setup gave $code, not 303" >&2; exit 1; }
+          # Check the setup session, then sign out and sign in through the login form.
+          [ "$(curl -s -o /dev/null -b /tmp/smoke.jar -w '%{http_code}' http://127.0.0.1:8843/)" = 200 ] || { echo "the session is not let in" >&2; exit 1; }
+          code="$(curl -s -o /dev/null -b /tmp/smoke.jar -w '%{http_code}' -X POST \
+            -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:8843/logout)"
+          [ "$code" = 303 ] || { echo "signing out gave $code, not 303" >&2; exit 1; }
+          closed="$(curl -s -o /dev/null -b /tmp/smoke.jar -w '%{http_code} %{redirect_url}' http://127.0.0.1:8843/)"
+          [ "$closed" = "303 http://127.0.0.1:8843/login?next=%2F" ] || { echo "open without a session: $closed" >&2; exit 1; }
+          code="$(curl -s -o /dev/null -c /tmp/smoke.jar -w '%{http_code}' -H 'Sec-Fetch-Site: same-origin' \
+            --data-urlencode 'password=smoke test password' http://127.0.0.1:8843/login)"
+          [ "$code" = 303 ] || { echo "signing in gave $code, not 303" >&2; exit 1; }
+          [ "$(curl -s -o /dev/null -b /tmp/smoke.jar -w '%{http_code}' http://127.0.0.1:8843/)" = 200 ] || { echo "the login session is not let in" >&2; exit 1; }
+          code="$(curl -s -o /dev/null -b /tmp/smoke.jar -w '%{http_code}' -X POST -H 'Sec-Fetch-Site: same-origin' \
             --data-urlencode "url=https://github.com/${GITHUB_REPOSITORY}/commits/main.atom" http://127.0.0.1:8843/feeds/add)"
           [ "$code" = 303 ] || { docker logs courant-smoke; echo "adding a feed gave $code, not 303" >&2; exit 1; }
           # Require a successful check: an unchecked or failing feed also says "last OK", followed by "never".
@@ -55,19 +76,19 @@ jobs:
           ok='<p class="meta">Checked every .*last OK (just now|[0-9]+[mhd] ago)</p>'
           fetched=""
           for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8843/feeds/1 | grep -Eq "$ok"; then fetched=yes; break; fi
+            if curl -fsS -b /tmp/smoke.jar http://127.0.0.1:8843/feeds/1 | grep -Eq "$ok"; then fetched=yes; break; fi
             sleep 1
           done
           if [ -z "$fetched" ]; then
             docker logs courant-smoke
-            curl -s http://127.0.0.1:8843/feeds/1 | sed 's/<[^>]*>/ /g' | tr -s ' \n' ' ' | cut -c1-700
+            curl -s -b /tmp/smoke.jar http://127.0.0.1:8843/feeds/1 | sed 's/<[^>]*>/ /g' | tr -s ' \n' ' ' | cut -c1-700
             echo
             echo "the feed was not read over HTTPS" >&2
             exit 1
           fi
           docker cp courant-smoke:/data/courant.db /tmp/smoke.db
           [ -s /tmp/smoke.db ] || { echo "no database on the volume" >&2; exit 1; }
-          echo "smoke test passed: the feed read over HTTPS, database $(wc -c < /tmp/smoke.db) bytes on the volume"
+          echo "smoke test passed: closed until set up, signed in, the feed read over HTTPS, database $(wc -c < /tmp/smoke.db) bytes on the volume"
 
       - name: Log in
         if: github.event_name == 'push' || inputs.push

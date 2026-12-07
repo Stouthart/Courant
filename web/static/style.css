@@ -330,6 +330,14 @@ h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; 
 
 .actions { display: flex; gap: 8px; }
 
+/* Buttons that change how the articles are looked at sit together in one capsule, as in Deck: the panel's gray round
+   them with nothing between them, each keeping its own hover. Search and View (from two cards across) are one; a
+   button on its own stays a circle: Refresh, which fetches, and the gear, which leaves for Settings. A lit one, the
+   search that is open, keeps its own look inside it: the rule below leaves .on alone. */
+.capsule { display: flex; align-items: center; border-radius: 999px; background: var(--panel); }
+
+.capsule .icon:not(.on) { background: none; }
+
 /* Settings' key (⌃⌥,) on Feeds and a feed's page without the sidebar, whose ✕ goes back, not to Settings: on a link
    seen only when focused. It opens Settings as from any page, and again comes back here. Skip to content as well. */
 .shortcut:not(:focus), .skip:not(:focus) {
@@ -449,7 +457,7 @@ input[type="file"]::file-selector-button {
    below the header land as on every page (--chips): the words, a gap as between cards, and the folder dropdown as
    wide as a card of the row (--of: the cards across, three at least), so it stands over the last card; the words
    have the rest. Enter searches. */
-.find { --of: max(var(--n), 3); flex-basis: 100%; display: flex; gap: var(--gap); padding-top: 2px; }
+.find { --of: max(var(--n), 3); display: flex; gap: var(--gap); }
 
 .find input[type="search"] { flex: 1 1 0; min-width: 0; appearance: none; } /* over the fields' 100% */
 
@@ -835,7 +843,7 @@ input[type="file"]::file-selector-button {
 
 /* Forms on the feeds pages: fields filled with the panel gray, without an edge, as the pills, segments and chips;
    as tall as the pill buttons beside them (the 1px edge kept, unseen). */
-input[type="text"], input[type="search"], select {
+input[type="text"], input[type="search"], input[type="password"], select {
   width: 100%;
   min-width: 0;
   height: 40px;
@@ -847,7 +855,7 @@ input[type="text"], input[type="search"], select {
   font: inherit;
 }
 
-input[type="text"]:focus, input[type="search"]:focus, select:focus {
+input[type="text"]:focus, input[type="search"]:focus, input[type="password"]:focus, select:focus {
   outline: 2px solid var(--accent-text);
   outline-offset: -1px;
 }
@@ -993,6 +1001,55 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 /* In a card (what an import did, on the Feeds page): its text alone, in line with the card's own, above the rest. */
 .section > .note { margin-bottom: 16px; padding: 0; border: 0; }
 
+/* Signing in and setting up: a page of one card, centered, on the page's ground as the cards of Settings are: the app's
+   icon and name, the fields, one blue button. No sidebar, no header, no script. */
+body:has(.sign) { padding-bottom: 0; }
+
+.sign {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
+    max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+}
+
+.sign-card {
+  width: min(380px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.sign-head { display: flex; align-items: center; gap: 12px; }
+
+.sign-head .mark { width: 40px; height: 40px; border-radius: 10px; }
+
+/* The name in green, as the sidebar has it. */
+.sign-head h1 { flex: none; color: var(--green); font-weight: 500; }
+
+/* The card is the note's own: its text alone, as in a Settings card. */
+.sign-card .note { padding: 0; border: 0; background: none; }
+
+.sign-card .pill { justify-content: center; }
+
+.sign-card input[name="token"] { padding: 0 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+
+/* Settings' Change password: its three fields above its button, never wider than the sign-in card's. */
+#security { scroll-margin-top: calc(var(--head) + var(--gap)); }
+
+#security > .inline { margin: 0 0 var(--gap); } /* Sign out and Sign out everywhere come first, above the password form */
+
+.pwform { display: grid; gap: 12px; width: min(100%, 380px); margin: 0 0 var(--gap); }
+
+.pwform .pill { justify-self: start; }
+
+.section > p.err + .pwform { margin-top: 12px; } /* a gap under what went wrong, which has 6px */
+
 /* With the sidebar: the name, the folders and Settings are there, so the trail starts with the page's own name (a
    feed's folder before a feed's), and the phone's parts go: the chips, the gear, the app's icon and Courant in the
    heading. */
@@ -1016,6 +1073,15 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
   }
   .side, .desk { display: none; } /* .desk: only with the sidebar, as the back arrows: a phone has the app's icon */
   .edge { background-color: var(--bg); } /* the header's, without the sidebar */
+  .bar:has(+ .seek) { border-bottom: 0; }
+  .seek {
+    top: calc(var(--head) - 1px);
+    padding: 0 var(--r) 10px var(--pl);
+    border-bottom: 1px solid var(--head-line);
+  }
+  @supports (backdrop-filter: blur(1px)) {
+    .seek { background: var(--glass); backdrop-filter: blur(20px) saturate(1.8); }
+  }
 }
 
 @container (min-width: 514px) and (max-width: 845.98px) { .app { --n: 2; } }
@@ -1033,5 +1099,5 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 
 /* A solid header for those who asked their device for less transparency. */
 @media (prefers-reduced-transparency: reduce) {
-  .bar { background: var(--bg); backdrop-filter: none; }
+  .bar, .seek { background: var(--bg); backdrop-filter: none; }
 }

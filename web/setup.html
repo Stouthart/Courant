@@ -1,0 +1,12 @@
+{{define "setup"}}{{template "sign-top" .}}<form class="sign-card" method="post" action="/setup">
+<div class="sign-head">{{template "mark" "sign"}}<h1>Courant</h1></div>
+<p class="meta">Choose the password for signing in. Until you do, Courant is closed to everyone.</p>
+{{template "notes" .}}<label class="field"><span>Setup code</span><input type="text" name="token" value="{{.Setup.Token}}" autocomplete="off" autocapitalize="off" spellcheck="false" required{{if not .Setup.Token}} autofocus{{end}}><span class="meta">It is in the log where Courant started, on the line “Setup code”. In Docker: docker logs, and the container's name.</span></label>
+<label class="field"><span>Password</span><input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="1000" required{{if .Setup.Token}} autofocus{{end}}><span class="meta">At least 12 characters.</span></label>
+<label class="field"><span>Password again</span><input type="password" name="again" autocomplete="new-password" minlength="12" maxlength="1000" required></label>
+<button class="pill primary">Set up</button>
+</form>
+</main>
+</body>
+</html>
+{{end}}

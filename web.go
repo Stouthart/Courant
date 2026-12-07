@@ -37,15 +37,17 @@ const (
 )
 
 type web struct {
-	st        *store
-	f         *fetcher
-	bk        *backups
-	img       *imageCache // nil: the cards show their images from the sites
-	logo      *logoStore  // nil: no logo, and no Logo card in Settings
-	favicon   []byte      // the tab's icon, also at /favicon.ico
-	tpl       *template.Template
-	static    http.Handler
-	assetHash string // all static files' hash, in their addresses, so a new build's stylesheet or icon isn't cached
+	st            *store
+	f             *fetcher
+	bk            *backups
+	img           *imageCache // nil: the cards show their images from the sites
+	logo          *logoStore  // nil: no logo, and no Logo card in Settings
+	favicon       []byte      // the tab's icon, also at /favicon.ico
+	tpl           *template.Template
+	static        http.Handler
+	assetHash     string // all static files' hash, in their addresses, so a new build's stylesheet or icon isn't cached
+	auth          *auth  // the login; nil: none, as in the tests that don't test it
+	secureCookies bool   // an HTTPS reverse proxy in front of plain HTTP
 }
 
 // page is what every template gets.
@@ -106,6 +108,8 @@ type page struct {
 	Logo       string     // the logo's address while it shows in the sidebar; "" for none
 	Failing    int        // the feeds whose last check failed: the gear and the sidebar's Settings say so
 	Settings   bool       // Settings or a feeds page: the sidebar's Settings is the chosen row, no folder is
+	Setup      setupView  // the setup page's code
+	Sec        secView    // and Settings' Security card, while there is a login
 }
 
 // SettingsLink is the way to Settings, with a way back to this page; on Settings itself, that way back, so a second
@@ -200,6 +204,14 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("POST /settings/open", w.setOpen)
 	mux.HandleFunc("POST /settings/view", w.setView)
 	mux.HandleFunc("POST /settings/images", w.setImages)
+	if w.auth != nil { // the sign-in, the setup before the first password, and the Security card's two forms
+		mux.HandleFunc("GET /login", w.login)
+		mux.HandleFunc("POST /login", w.login)
+		mux.HandleFunc("GET /setup", w.setup)
+		mux.HandleFunc("POST /setup", w.setup)
+		mux.HandleFunc("POST /logout", w.logout)
+		mux.HandleFunc("POST /settings/password", w.changePassword)
+	}
 	if w.logo != nil {
 		mux.HandleFunc("POST /settings/logo", w.uploadLogo)
 		mux.HandleFunc("POST /settings/logo/show", w.showLogo)
@@ -229,9 +241,10 @@ func (w *web) routes() http.Handler {
 		http.ServeContent(rw, r, "", time.Time{}, bytes.NewReader(w.favicon))
 	})
 	mux.HandleFunc("GET /", home) // any other address
-	// The security headers on every answer, a refused cross-site post's too.
+	// The security headers on every answer, a refused cross-site post's too; then the login, which lets nothing through
+	// but the sign-in and the style sheets before a form is read.
 	return headers(http.NewCrossOriginProtection().Handler(
-		smallForms(gzipped(mux), "/feeds/import", "/favorites/import", "/settings/logo")))
+		w.guard(smallForms(gzipped(mux), "/feeds/import", "/favorites/import", "/settings/logo"))))
 }
 
 // maxForm is the most a form other than an upload may send: far more than any of them does.
@@ -632,12 +645,29 @@ func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Has("back") { // the page Settings was opened from, which closing it goes back to
 		p.Back = back(r)
 	}
-	if q := r.URL.Query(); q.Has("err") { // what went wrong with the logo, said once: its forms come back without it
+	// What went wrong with the logo, or came of the password, said once: the forms come back without it.
+	if q := r.URL.Query(); q.Has("err") || q.Has("pw") {
 		p.Err = logoErrs[q.Get("err")]
+		p.Sec.Note, p.Sec.Err = pwMessage(q.Get("pw"), q.Get("n"))
 		q.Del("err")
+		q.Del("pw")
+		q.Del("n")
 		p.Here = "/settings"
 		if len(q) > 0 {
 			p.Here += "?" + q.Encode()
+		}
+	}
+	if w.auth != nil {
+		p.Sec.On = true
+		_, id, err := w.auth.current()
+		if err != nil {
+			w.fail(rw, err)
+			return
+		}
+		p.Sec.Browsers, err = w.st.sessionCount(r.Context(), id, w.auth.now())
+		if err != nil {
+			w.fail(rw, err)
+			return
 		}
 	}
 	if w.logo != nil {
@@ -859,8 +889,9 @@ func movedToFavorites(rw http.ResponseWriter, r *http.Request) {
 // reserved are the first path segments Courant uses itself, so no folder gets one as its address; favourites is the
 // Favorites' address before the US spelling, which still leads there.
 var reserved = map[string]bool{
-	"all": true, "favorites": true, "favourites": true, "feeds": true, "folders": true, "img": true, "logo": true,
-	"read": true, "read-all": true, "refresh": true, "search": true, "settings": true, "static": true,
+	"all": true, "favorites": true, "favourites": true, "feeds": true, "folders": true, "img": true, "login": true,
+	"logo": true, "logout": true, "read": true, "read-all": true, "refresh": true, "search": true, "settings": true,
+	"setup": true, "static": true,
 }
 
 // slug turns a folder name into its address: lower case, words joined by '-', so "Science & Tech" is science-tech.
@@ -943,8 +974,10 @@ func home(rw http.ResponseWriter, r *http.Request) {
 
 // back is the form's own page to return to; anything that isn't a local path becomes "/". A backslash, which a
 // browser reads as a slash, or a tab or line break, which it drops, could turn /…/x into //x, another site.
-func back(r *http.Request) string {
-	v := r.FormValue("back")
+func back(r *http.Request) string { return localPath(r.FormValue("back")) }
+
+// localPath is v if it is an address on this site, else "/": also for the sign-in's way on (next).
+func localPath(v string) string {
 	if !strings.HasPrefix(v, "/") || strings.HasPrefix(v, "//") || strings.ContainsAny(v, "\\\t\r\n") {
 		return "/"
 	}
@@ -952,6 +985,10 @@ func back(r *http.Request) string {
 }
 
 func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, p page) {
+	w.renderStatus(rw, r, name, p, http.StatusOK)
+}
+
+func (w *web) renderStatus(rw http.ResponseWriter, r *http.Request, name string, p page, status int) {
 	p.V, p.Theme = w.assetHash, theme(r)
 	if w.logo != nil && !logoHidden(r) { // the sidebar's logo, unless this device hides it
 		if s := w.logo.get(); s.File != "" {
@@ -967,6 +1004,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, p pag
 	// no-store, not no-cache: it also keeps the page out of the back/forward cache, so Back shows the feeds as they
 	// are now, and an article you opened as read, rather than a snapshot from before.
 	rw.Header().Set("Cache-Control", "no-store")
+	rw.WriteHeader(status)
 	rw.Write(buf.Bytes())
 }
 

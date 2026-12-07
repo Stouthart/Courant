@@ -1,7 +1,6 @@
-{{define "top"}}<!doctype html>
-<html lang="en"{{with .Theme}} data-theme="{{.}}"{{end}}>
-<head>
-<meta charset="utf-8">
+{{/* The head both kinds of page share, the app's and the sign-in's (login.html): the theme's colors, the manifest, the icons
+   and the style sheet. */}}
+{{define "head"}}<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {{if eq .Theme "light"}}<meta name="color-scheme" content="light">
 <meta name="theme-color" content="#FFFFFF">
@@ -14,7 +13,12 @@
 <link rel="icon" href="/static/favicon.png?v={{.V}}" type="image/png" sizes="64x64">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{.V}}">
 <link rel="stylesheet" href="/static/style.css?v={{.V}}">
-{{if eq .Path "/settings"}}<link rel="stylesheet" href="/static/settings.css?v={{.V}}">
+{{end}}
+
+{{define "top"}}<!doctype html>
+<html lang="en"{{with .Theme}} data-theme="{{.}}"{{end}}>
+<head>
+{{template "head" .}}{{if eq .Path "/settings"}}<link rel="stylesheet" href="/static/settings.css?v={{.V}}">
 {{end}}<title>Courant › {{with .Parent}}{{.}} › {{end}}{{.Title}}</title>
 </head>
 <body>

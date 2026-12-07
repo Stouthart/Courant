@@ -220,7 +220,7 @@ func dropFile(path string) {
 // folder is flushed too, so the name itself outlasts one. Where that last flush fails, the save still stands and the
 // log says so: the new file is in place, but a power cut right then could bring back the one before.
 func writeFile(name string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(name), ".logo-*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(name), ".courant-write-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -506,9 +506,9 @@ func (w *web) serveLogo(rw http.ResponseWriter, r *http.Request) {
 		hd.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	}
 	if r.URL.Query().Get("v") == s.V {
-		hd.Set("Cache-Control", "public, max-age=31536000, immutable")
+		hd.Set("Cache-Control", immutable)
 	} else {
-		hd.Set("Cache-Control", "no-cache")
+		hd.Set("Cache-Control", "private, no-cache")
 	}
 	http.ServeContent(rw, r, "", time.Time{}, bytes.NewReader(b))
 }

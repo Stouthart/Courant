@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,11 +20,16 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "3.4"
+const version = "4.0"
 
 func main() {
+	if runCommand(os.Args[1:]) { // courant passwd
+		return
+	}
 	addr := flag.String("addr", ":8843", "listen `address`")
 	dbPath := flag.String("db", "courant.db", "SQLite database `file`")
+	passwordFile := flag.String("password", "", "`file` with the sign-in password's hash (default: password next to the database)")
+	secureCookies := flag.Bool("secure-cookies", false, "always set Secure on the session cookie (for an HTTPS reverse proxy)")
 	cert := flag.String("cert", "", "TLS certificate `file` (PEM); plain HTTP without it")
 	key := flag.String("key", "", "TLS private key `file` (PEM)")
 	opml := flag.String("import", "", "import feeds from an OPML `file`, then exit")
@@ -66,6 +72,13 @@ func main() {
 	f.bk = bk
 	go f.run(*delay)
 	w := newWeb(st, f, bk)
+	// The login: Courant is closed to everyone until a password is set (setup.go), whose hash is kept in a file of its own.
+	w.auth = newAuth(cmp.Or(*passwordFile, filepath.Join(filepath.Dir(*dbPath), "password")), st)
+	w.secureCookies = *secureCookies
+	_, passwordID, err := w.auth.current()
+	if err != nil {
+		log.Fatal(err)
+	}
 	// The image cache, in images next to the database. Without it, the cards show their images from the sites.
 	if limit > 0 {
 		if img, err := newImageCache(ctx, st, f.tr, filepath.Join(filepath.Dir(*dbPath), "images"), limit); err != nil {
@@ -99,6 +112,20 @@ func main() {
 	}()
 
 	log.Printf("courant listening on %s", *addr)
+	if passwordID == "" {
+		scheme, host, port := "http", "localhost", ""
+		if *cert != "" {
+			scheme = "https"
+		}
+		if h, p, err := net.SplitHostPort(*addr); err == nil {
+			port = ":" + p
+			if h != "" && h != "0.0.0.0" && h != "::" {
+				host = h
+			}
+		}
+		log.Printf("Courant is not set up yet. Setup code: %s", w.auth.setup)
+		log.Printf("Open %s://%s%s/setup?token=%s to choose the password.", scheme, host, port, w.auth.setup)
+	}
 	if *cert != "" { // read again once it's renewed (cert.go)
 		var cs *certs
 		if cs, err = loadCerts(*cert, *key); err == nil {

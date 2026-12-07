@@ -1,12 +1,12 @@
-<!-- 3.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
-A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and the article images come through Courant, which fetches each one from its site once ([Image cache](#image-cache)), or, if you choose, straight from the sites.
+A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, one password to sign in with and no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and the article images come through Courant, which fetches each one from its site once ([Image cache](#image-cache)), or, if you choose, straight from the sites.
 
-<p align="center"><img src="docs/screenshot-mac-android.png" width="800" alt="Courant in Safari on a Mac, in light mode: the sidebar with Folders: Favorites, All with 763 unread and the folders from Android to Tech with their counts, Android chosen with 75, and Settings at its foot, Courant 3.4; the heading Android, 7 feeds, with the refresh, search and list view icons, and a thin line under the header; and article cards from XDA and Android Police with their pictures, three across"></p>
+<p align="center"><img src="docs/screenshot-mac-android.png" width="800" alt="Courant in Safari on a Mac, in light mode: the sidebar with Folders: Favorites, All with 778 unread and the folders from Android to Tech with their counts, Android chosen with 62, and Settings at its foot, Courant 4.0; the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons, and a thin line under the header; and article cards from SamMobile, Android Authority and XDA with their pictures, three across"></p>
 
-This is **version 3.4**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 4.0**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
@@ -18,14 +18,16 @@ This is **version 3.4**. The [release notes](RELEASE.md) list what each version 
 - **Search**: the magnifier at the top finds articles by the words of their title and summary, all of them, as the beginnings of words (`synth` finds Synthtopia), accents aside, or as a phrase in quotes; up to 20 words count. A minus right before a word or a phrase leaves out the articles that have it (`synth -review`, `synth -"drum machine"`), and `OR` in capitals between two takes either, so `moog OR korg sequencer -review` finds one of the first two, with the third, without the last; a search of only words to leave out finds nothing. It searches every folder, or one you choose, read articles too, newest first, with how many it found in the heading; beside the sidebar its bar heads the results, staying in place as they scroll, and elsewhere it takes the chips' place; tapped in a folder, it starts on that folder, and tapped again, it closes the search, back to the page it was opened on. Its address keeps the words, such as `/search?q=synth`.
 - **‹** and **›** (Newer and Older) page through the articles, with where you are, such as `61–120 of 1,784`.
 - **Refresh** checks the working feeds of the folder you're in at once (a feed's folder on its page, the folder a search is in; every folder on All) and shows the result; its icon turns, in blue, from the press until then. While a check runs, the next press waits its turn, and the presses after it, for its folder or all of them, wait with it rather than queuing more.
+- **The header's buttons**: Search and the Cards or List toggle (from two cards across) are one capsule; Refresh and, without the sidebar, Settings' gear are circles of their own. The open search stays lit inside its capsule.
 - **Feeds** manages the subscriptions: add a feed by its address or just its site's, rename it, move it to another folder, change its address, check it now, remove it; rename folders (one goes by itself when its last feed leaves it), mark one as read (its older unread articles too, up to the newest article the page knew of, so later ones stay unread), or leave a busy one out of **All** to read it on its own (its own page still has every article); see which feeds have gone **quiet** (see [How it fetches](#how-it-fetches)); export and import OPML, and your favorites as RSS. A new install, with no feed yet, says so on All and points to Feeds. Without the sidebar, the ✕ at the top closes Feeds, back to Settings, and a feed's page, back to Feeds.
-- **Settings** shows your totals (feeds, quiet ones when any are, unread articles of the last 24 hours including folders left out of All, the read ones of those 24 hours, and failing feeds when any are; while a feed is failing, Settings at the sidebar's foot says how many in red, orange in dark mode, and a phone's gear turns red), and while any fail, **Check failing feeds** checks them all again at once, on a phone too (**Checking…** until it's done), as does the icon at the end of Settings' row at the sidebar's foot, in the same red, under the pointer or the keyboard, leads to **Feeds** on wider screens, and has **View** (Cards or List), **Read articles** (Hide, the default, so every page but Favorites and Search lists only the unread ones it counts, and the ones you opened from it, so going back you can still give one a heart, until you go to another list (folder, feed, All, Favorites or Search) or Refresh; or Show), **Open articles** (New tab, the default: an article opens in a tab of its own and the list stays where it was, its title gray at once, the rest of the list as it is until its next page; or Same tab), **Images** (from Courant, with how many it keeps and their size, or from the sites; see [Image cache](#image-cache)), **Appearance** (System, Light or Dark), each kept per device, and, beside the sidebar, **Logo**: an image of your own (PNG, JPEG, WebP or SVG, up to 2 MB) at the sidebar's foot, above Settings, the same on every device, which each device shows or hides for itself; Remove takes it away for all. It goes back to the page it was opened from, also after a choice: its back arrow beside the sidebar, Settings at the sidebar's foot, the ✕ in its corner without the sidebar, or ⌃⌥, again. Each row of choices is one track with the chosen one as a pill on it, which moves to the one you pick, where the browser can do that between two pages; no script is involved.
+- **Settings** shows your totals (feeds, quiet ones when any are, unread articles of the last 24 hours including folders left out of All, the read ones of those 24 hours, and failing feeds when any are; while a feed is failing, Settings at the sidebar's foot says how many in red, orange in dark mode, and a phone's gear turns red), and while any fail, **Check failing feeds** checks them all again at once, on a phone too (**Checking…** until it's done), as does the icon at the end of Settings' row at the sidebar's foot, in the same red, under the pointer or the keyboard, leads to **Feeds** on wider screens, and has **View** (Cards or List), **Read articles** (Hide, the default, so every page but Favorites and Search lists only the unread ones it counts, and the ones you opened from it, so going back you can still give one a heart, until you go to another list (folder, feed, All, Favorites or Search) or Refresh; or Show), **Open articles** (New tab, the default: an article opens in a tab of its own and the list stays where it was, its title gray at once, the rest of the list as it is until its next page; or Same tab), **Images** (from Courant, with how many it keeps and their size, or from the sites; see [Image cache](#image-cache)), **Appearance** (System, Light or Dark), each kept per device, and, beside the sidebar, **Logo**: an image of your own (PNG, JPEG, WebP or SVG, up to 2 MB) at the sidebar's foot, above Settings, the same on every device, which each device shows or hides for itself; Remove takes it away for all. **Security** (see [Signing in](#signing-in)) says how many browsers are signed in, signs this browser out, or every one, and changes the password. It goes back to the page it was opened from, also after a choice: its back arrow beside the sidebar, Settings at the sidebar's foot, the ✕ in its corner without the sidebar, or ⌃⌥, again. Each row of choices is one track with the chosen one as a pill on it, which moves to the one you pick, where the browser can do that between two pages; no script is involved.
 - **Keyboard**: ⌃⌥ and a key on a Mac (Alt on Windows, Alt+Shift in Firefox): **J** and **K** the previous and next folder, **N** and **P** the older and newer page, **A** All, **F** Favorites, **S** Search (again: close it), **R** Refresh, **V** Cards or List and **,** Settings (again: back where you were). They're the browser's own access keys, so no JavaScript; Settings lists them, and the icons' tooltips show theirs. Tab's first stop, **Skip to content**, goes past the header and the sidebar to the page's own content.
+- **Sign-in**: one password closes Courant to everyone who hasn't signed in with it, set on a setup page the first time with a code from its log; no script is involved. See [Signing in](#signing-in).
 - **Backups**: after every change to your feeds, a dated OPML copy next to the database, on the drive before it takes its name, as the logo is.
 
 ## Requirements
 
-- **Go 1.27** or newer, to build it. It has two dependencies, [gofeed] and the pure-Go [SQLite driver], so it cross-compiles without a C compiler.
+- **Go 1.27** or newer, to build it. It has four dependencies, [gofeed], the pure-Go [SQLite driver], and Go's own [x/crypto] and [x/term] for the password, so it cross-compiles without a C compiler.
 - A machine to run it on: anything Go builds for, or one that runs Docker (see [Docker](#docker)). Developed on a Mac and built for a **GL.iNet Flint 2** router (OpenWrt, arm64).
 - **HTTPS with a certificate your devices trust**, to install it as an app (see [Certificate](#certificate)). Without one it serves plain HTTP, which works in a browser tab.
 - To redraw the icons: macOS, for `Icon/render.swift`.
@@ -54,7 +56,9 @@ The second build is a static binary of about 15 MB for an arm64 Linux box such a
 | Option     | Default                         | What                                                                             |
 | ---------- | ------------------------------- | -------------------------------------------------------------------------------- |
 | `-addr`    | `:8843`                         | Address and port to listen on                                                    |
-| `-db`      | `courant.db`                    | The SQLite database; created if it isn't there                                   |
+| `-db`      | `courant.db`                    | The SQLite database, a file by whatever name; created if it isn't there          |
+| `-password` | `password` next to the database | The file with the sign-in password's hash; see [Signing in](#signing-in)         |
+| `-secure-cookies` | off                     | Set Secure on the session cookie when behind an HTTPS reverse proxy               |
 | `-cert`    |                                 | TLS certificate (PEM); without it, plain HTTP                                    |
 | `-key`     |                                 | TLS private key (PEM), with `-cert`                                              |
 | `-import`  |                                 | Add the feeds in an OPML file, then exit; feeds already there are left as they are |
@@ -64,7 +68,7 @@ The second build is a static binary of about 15 MB for an arm64 Linux box such a
 
 It stops cleanly on Ctrl+C or `SIGTERM`, finishing requests for up to 5 seconds before the database closes; a feed check that's under way is dropped, and that feed is checked again after the next start.
 
-Next to the database Courant keeps its `images` and `backups` folders and, once you upload one, the logo: `logo-<hash>.png` (or `.jpg`, `.webp`, `.svg`). A new logo is saved whole before it replaces the old one, and an SVG logo is served so that a script in it never runs.
+Next to the database Courant keeps its `images` and `backups` folders, the `password` file and, once you upload one, the logo: `logo-<hash>.png` (or `.jpg`, `.webp`, `.svg`). A new logo is saved whole before it replaces the old one, and an SVG logo is served so that a script in it never runs.
 
 Times show as how long ago (`5m`, `3h`, `2d`); only something older than a week shows a date, and the backups and the export carry one in their names. Those dates use the machine's time zone, or `TZ` when it's set, such as `TZ=Europe/Amsterdam`. On OpenWrt, set `TZ` in the startup script, from the router's own time zone: `uci get system.@system[0].zonename`, with any spaces as `_`.
 
@@ -76,29 +80,42 @@ A renewed certificate needs no restart: Courant reads it again by itself, within
 
 Over HTTPS, Courant tells the browser to keep to HTTPS for its name for a year (HSTS): an `http://` address you type goes to `https://` by itself.
 
+## Signing in
+
+Courant is behind one password. A new Courant, or one upgraded from 3.x, is **closed to everyone** until you choose it: at every start without a password it prints a **setup code** in its log, and its setup page asks for the code with the password, so whoever reaches the port first can't take it over. The log's second line is the link, `Open https://…/setup?token=…`; or open `/setup` and type the code. A password has 12 characters at least. The code is new at every start, and the setup page is there only until a password is set; then everything else needs a sign-in.
+
+- **The password** is kept as an argon2id hash in the file `password` next to the database, readable by its owner alone (`-password` names another; keep it outside the repository). Courant reads the file again when it changes, so a new password counts at once and ends every sign-in made with the old one. If the file becomes unreadable, invalid or missing while Courant is running, protected requests fail instead of reopening setup. Restore a readable, valid file to recover without a restart.
+- **A browser that signs in** keeps a cookie for up to 90 days, or until it has gone 30 unused (HttpOnly, SameSite Lax, and Secure over HTTPS); the database keeps only a hash of it. **Settings › Security** says how many browsers are signed in, signs this browser out, or every one, and changes the password.
+- **Wrong passwords are slowed down:** three tries from an address cost nothing, then each doubles the wait, up to 15 minutes, and 30 wrong tries from anywhere in 10 minutes stop every try for a while. At most two passwords are checked at once, as a check takes 32 MB. Behind a proxy every try comes from the proxy's address, so they share their waits.
+- **Forgotten it?** `./courant passwd` sets a new one from the machine Courant runs on (add `-db` with the database's path, or `-password`, if the file isn't in the folder you're in), and in Docker `docker exec -it courant /courant passwd`. Or delete the `password` file and restart: Courant is in setup again, with a new code in its log.
+- **What stays open:** the style sheets, the icons and the manifest, nothing else. Article images served by Courant and your logo are marked private, so a shared cache in front of Courant doesn't keep them for anyone else. The favorites' RSS file and the OPML export need a sign-in too, so another reader can't fetch them by their address.
+- **No script is involved:** the sign-in and the setup are plain forms, under the same policy as every page (`script-src 'none'`).
+
+Over plain HTTP the password crosses the network as it is typed: use HTTPS (see [Certificate](#certificate)), or keep to your home network and VPN. If an HTTPS reverse proxy connects to Courant over plain HTTP, use `-secure-cookies` and keep the backend port private. Set HSTS at the proxy.
+
 ## Docker
 
-An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`3.4`), by major version (`3`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
+An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`4.0`), by major version (`4`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
 
 ```sh
 docker run -d --name courant -p 8843:8843 -v courant:/data ghcr.io/stouthart/courant
 ```
 
-Then open `http://<the machine>:8843`. Courant has no login, so publish the port on your home network or behind a VPN only: `-p 127.0.0.1:8843:8843` keeps it to the machine itself, for a proxy in front.
+Then read its log for the setup code, `docker logs courant`, and open `http://<the machine>:8843`: it asks for the code and the password you choose (see [Signing in](#signing-in)). It is meant for your home network or a VPN, so publish the port there only: `-p 127.0.0.1:8843:8843` keeps it to the machine itself, for a proxy in front.
 
 - **The options** of [Running](#running) go after the image's name, as in `docker run … ghcr.io/stouthart/courant -images 500MB`. The port inside stays 8843: to change it, change the first number of `-p`.
-- **The data** is the database with its backups, the image cache and the logo, all in `/data`. A volume Docker makes has the right owner; a folder of your own needs `chown 65532:65532` first.
+- **The data** is the database with its backups, the image cache, the logo and the password's hash, all in `/data`, and all readable by user 65532 alone: Courant makes its database and the files beside it so, and tightens the ones an older version left open. That is best effort: on a drive without modes, or files that aren't its own to change, the log says so at the start and Courant goes on, with the folder's own mode as the only protection. A volume Docker makes has the right owner; a folder of your own needs `chown 65532:65532` first.
 - **HTTPS**, which installing the app needs, is a proxy in front or Courant's own: mount a folder with the certificate and the key, readable by user 65532, and name them, as in `-v /path/to/certs:/certs:ro … ghcr.io/stouthart/courant -cert /certs/home.crt -key /certs/home.key` (see [Certificate](#certificate)).
 - **The time zone** is UTC unless you give one: `-e TZ=Europe/Amsterdam`.
 - **Your feeds** from another reader, once, before the first start: `docker run --rm -v courant:/data -v "$PWD":/in:ro ghcr.io/stouthart/courant -import /in/feeds.opml`.
-- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:3` follows the 3.x versions, a full version such as `:3.4` stays where it is.
+- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:4` follows the 4.x versions, a full version such as `:4.0` stays where it is. From 3.x the first start is in setup: read the log for the code.
 
 With Docker Compose:
 
 ```yaml
 services:
   courant:
-    image: ghcr.io/stouthart/courant:3
+    image: ghcr.io/stouthart/courant:4
     restart: unless-stopped
     ports:
       - "8843:8843"
@@ -110,7 +127,7 @@ volumes:
   courant:
 ```
 
-`docker build -t courant .` in this repository builds the same image from the source. A workflow builds the published ones on every version tag, and starts the image once before it publishes: it must answer, run as that user, finish a successful feed check over HTTPS and write its database to the volume.
+`docker build -t courant .` in this repository builds the same image from the source. A workflow builds the published ones on every version tag, and starts the image once before it publishes: it must answer, be closed until set up, take the setup code from its log, sign out and sign back in with the password, run as that user, finish a successful feed check over HTTPS and write its database to the volume.
 
 ## Installing it on your devices
 
@@ -163,14 +180,14 @@ Either import takes a file of 2 MB at most, as a logo's, where a real file has k
 
 ## Notes
 
-- **No login.** Courant is meant for your home network and VPN: anyone who can reach it can read and manage your feeds. Its forms refuse what a browser sends them from another site's page, which keeps other sites out but isn't a login, and its pages run no scripts at all (`script-src 'none'`); another site can't embed its pages, images or files either.
+- **One password.** Courant is for one person, and one password closes it (see [Signing in](#signing-in)); there are no accounts. It is still meant for your home network and VPN, and plain HTTP shows the password as it is typed (see [Certificate](#certificate)). Its forms refuse what a browser sends them from another site's page, its pages run no scripts at all (`script-src 'none'`), and another site can't embed its pages, images or files either.
 - Pages are compressed (gzip) and never cached, so going back shows a page as it is now, with the articles you opened marked read; while read articles are hidden, the ones you opened from that list stay until you go to another or Refresh (see Settings). The stylesheet is cached for good: its address changes with every build. A page's first six images load at once, the others as they come into view.
 - Articles open in your browser at the site itself. Courant sends sites no referrer.
 - Build output and the database go to `build.nosync` and `data.nosync` folders, which iCloud Drive doesn't sync.
 
 ## Credits
 
-The icons are Google's Material Icons `arrow_back`, `chevron_left`, `chevron_right`, `close`, `edit`, `expand_more`, `favorite`, `favorite_border`, `folder`, `grid_view`, `refresh`, `rss_feed`, `search`, `settings` and `view_list`, under the Apache License 2.0. Feeds are parsed by [gofeed] (MIT License); the database is [SQLite] through the pure-Go [SQLite driver] (BSD 3-Clause License).
+The icons are Google's Material Icons `arrow_back`, `chevron_left`, `chevron_right`, `close`, `edit`, `expand_more`, `favorite`, `favorite_border`, `folder`, `grid_view`, `refresh`, `rss_feed`, `search`, `settings` and `view_list`, under the Apache License 2.0. Feeds are parsed by [gofeed] (MIT License); the database is [SQLite] through the pure-Go [SQLite driver] (BSD 3-Clause License); the password is hashed with argon2id by [x/crypto] and read without echo by [x/term] (BSD 3-Clause License).
 
 ## License
 
@@ -181,4 +198,6 @@ _The source code in this repository is free for personal use. However, it is NOT
 [gofeed]: https://github.com/mmcdole/gofeed
 [SQLite]: https://sqlite.org
 [SQLite driver]: https://gitlab.com/cznic/sqlite
+[x/crypto]: https://pkg.go.dev/golang.org/x/crypto
+[x/term]: https://pkg.go.dev/golang.org/x/term
 [GitHub Docs]: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository

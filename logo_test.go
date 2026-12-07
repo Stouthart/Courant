@@ -102,6 +102,9 @@ func TestLogo(t *testing.T) {
 	if same.Code != http.StatusNotModified {
 		t.Errorf("asked whether it changed, with its ETag %q: %d, want 304", rec.Header().Get("ETag"), same.Code)
 	}
+	if got := same.Result().Header.Get("Cache-Control"); got != "private, no-cache" {
+		t.Errorf("unversioned logo: Cache-Control %q, want private, no-cache", got)
+	}
 	// Hide: this device's alone, by its cookie; another still shows it.
 	if rec := form("/settings/logo/show", url.Values{"logo": {"hide"}}); rec.Header().Get("Location") != here+"#logo" ||
 		device != "logo=hide" || sidebar() || !another() {

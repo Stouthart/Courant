@@ -1,8 +1,19 @@
-<!-- 3.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 4.0 - December 2026
+
+- **Sign-in:** Courant is behind a password of your own. A new Courant, or one upgraded from 3.x, is closed to everyone until you choose it, on a setup page that asks for the **setup code** Courant prints in its log each time it starts without a password, so whoever reaches the port first can't take it over. After that every page, form, image and export needs a sign-in; only the style sheets, the icons and the manifest are open. A browser stays signed in for up to 90 days, or until it has gone 30 unused. The password is an argon2id hash in a file next to the database, and a wrong one is slowed down: three free tries from an address, then a doubling wait up to 15 minutes. No script is involved: the sign-in and the setup are plain forms under the same policy as every page.
+- **A capsule for the header's buttons:** Search and View (from two cards across) are one capsule; Refresh and the gear stay circles of their own. An open search keeps its blue ring inside the capsule.
+- **Security in Settings:** how many browsers are signed in, Sign out and Sign out everywhere, and Change password (every other browser has to sign in again).
+- **Forgotten the password:** `courant passwd` sets a new one from the machine Courant runs on, in Docker `docker exec -it courant /courant passwd`.
+- **Behind an HTTPS proxy:** `-secure-cookies` sets Secure on the session cookie when a proxy speaks HTTPS to browsers and plain HTTP to Courant.
+- **Sturdier:** a password file that is unreadable, invalid or gone while Courant runs closes it with an error instead of reopening setup. Only a restart without the file does that. Images and the logo are marked private for a shared cache in front. A new password or the setup lands on the Security card. The empty Search page has one search form, not two, with one autofocus: the same look, and valid HTML. Error pages of the sign-in are sent as HTML, uncached. The database and its write-ahead files are readable by their owner alone, as the password's file is, where they were open to every user of the machine: a new one is made so, and one from an older Courant is tightened at the start. That is best effort: where the drive or the file's owner doesn't allow it, the log says which file at the start and Courant goes on. A database named with a `?`, `#` or `%` is opened as named: SQLite read such a name as an address. `-db` always names a file: `:memory:` is a file of that name, not SQLite's database in memory, which an import filled and lost without a word, and an empty name is refused. A database that is a symbolic link is made private where it points, with its write-ahead files, which are made there and not beside the link. `courant passwd` takes `-db` and puts the file next to that database, as Courant does. Updated gofeed (1.7) and the SQLite driver (1.64); fifteen real feeds parse to the same articles as before.
+- **Upgrading from 3.x:** the first start is closed until set up: read the log for the setup code. The favorites' RSS file and the OPML export now need a sign-in too. A folder named Login, Logout or Setup gets `-2` after its address, as the program's own addresses do.
+- **Container image:** published as `4.0`, `4` and `latest`; `docker logs` shows the setup code. The workflow's test starts the image, finds it closed, sets it up with the code from its log, signs out and in again through the sign-in form, and only then reads a feed.
 
 ## 3.4 - December 2026
 

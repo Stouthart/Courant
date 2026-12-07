@@ -1365,12 +1365,32 @@ func BenchmarkPages(b *testing.B) {
 	if err := st.moveUnreadWindow(now - 86400); err != nil {
 		b.Fatal(err)
 	}
-	h := newWeb(st, nil, &backups{st: st, dir: b.TempDir()}).routes()
-	for _, path := range []string{"/", "/folder3", "/folder3/feed27", "/favorites", "/search?q=apple", "/search?q=de",
+	// Behind the login, as on the router: every request is checked against its session cookie. The password is hashed
+	// and checked once here, cheaply; that cost is not what the pages cost.
+	old := passwordCost
+	passwordCost = argonCost{1, 8, 1}
+	b.Cleanup(func() { passwordCost = old })
+	file := filepath.Join(b.TempDir(), "password")
+	if _, err := setPassword(file, testPassword); err != nil {
+		b.Fatal(err)
+	}
+	w := newWeb(st, nil, &backups{st: st, dir: b.TempDir()})
+	w.auth = newAuth(file, st)
+	h := w.routes()
+	in := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{"password": {testPassword}, "next": {"/"}}.Encode()))
+	in.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, in)
+	session := cookieNamed(rec, cookieName)
+	if session == nil {
+		b.Fatalf("signing in: %d", rec.Code)
+	}
+	for _, path := range []string{"/", "/folder3", "/folder3/feed27", "/favorites", "/search", "/search?q=apple", "/search?q=de",
 		"/feeds", "/settings"} {
 		b.Run(strings.NewReplacer("/", "_", "?", "_", "=", "_").Replace(path), func(b *testing.B) {
 			for b.Loop() {
 				r := httptest.NewRequest(http.MethodGet, path, nil)
+				r.AddCookie(session)
 				r.Header.Set("Accept-Encoding", "gzip")
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, r)

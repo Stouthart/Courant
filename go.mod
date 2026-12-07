@@ -3,8 +3,10 @@ module github.com/Stouthart/Courant
 go 1.27.4
 
 require (
-	github.com/mmcdole/gofeed v1.5.0
-	modernc.org/sqlite v1.63.0
+	github.com/mmcdole/gofeed v1.7.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/term v0.48.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (

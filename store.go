@@ -4,6 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"log"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -178,9 +183,77 @@ type folderRow struct {
 	Feeds int
 }
 
+// dbFile is the file SQLite opens for the database named path: where the name is a symbolic link, its target, which is
+// where the -wal and -shm files are made too, not beside the link. A link to a file not made yet is followed by hand,
+// to the name SQLite will make.
+func dbFile(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	for range 40 { // as many links as the system follows
+		fi, err := os.Lstat(path)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			break
+		}
+		to, err := os.Readlink(path)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(path), to)
+		}
+		path = to
+	}
+	return path
+}
+
+// chmod is os.Chmod, a variable as a test has it fail.
+var chmod = os.Chmod
+
+// secureDB makes the database and its write-ahead files readable by their owner alone: they hold the feeds' addresses,
+// some with a key in them, the favorites, and the hashes of the sessions. A new database is made so, and SQLite gives
+// its -wal and -shm files the database's mode; one from an older Courant is tightened. Best effort, and said when it
+// fails: a drive without modes, or files that aren't ours to change, stay as they are, and the error says which, so
+// opening goes on with the folder's own mode as the only protection.
+func secureDB(path string) error {
+	if f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+		f.Close() // an empty file is an empty database; a failure here is SQLite's to report when it opens the file
+	}
+	file := dbFile(path)
+	var errs []error
+	for _, name := range []string{file, file + "-wal", file + "-shm"} {
+		fi, err := os.Stat(name)
+		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o077 == 0 {
+			continue
+		}
+		if err := chmod(name, 0o600); err != nil {
+			errs = append(errs, err)
+		} else if fi, err := os.Stat(name); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			errs = append(errs, fmt.Errorf("%s is still %v after chmod 600", name, fi.Mode().Perm()))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// dsn is the address SQLite gets for the database at path, with its settings (query): a URI, which SQLite reads for
+// %XX escapes, a ? (where the settings begin) and a # in the path. So the path is escaped, as a file: URI's is, and what
+// is opened, and made private (secureDB), is the file the path names.
+func dsn(path, query string) string {
+	return (&url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: query}).String()
+}
+
 func openStore(path string) (*store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+
-		"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if path == "" { // SQLite would make a temporary database that is gone at the end
+		return nil, errors.New("the database needs a file name")
+	}
+	if path == ":memory:" { // SQLite's own name for a database in memory: -db names a file, and this one is called so
+		path = "./" + path
+	}
+	if err := secureDB(path); err != nil {
+		log.Printf("the database is readable by other users of this machine: %v", err)
+	}
+	db, err := sql.Open("sqlite", dsn(path,
+		"_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +272,7 @@ func openStore(path string) (*store, error) {
 		db.Close()
 		return nil, err
 	}
-	ro, err := sql.Open("sqlite", "file:"+path+"?_pragma=query_only(1)&_pragma=busy_timeout(5000)")
+	ro, err := sql.Open("sqlite", dsn(path, "_pragma=query_only(1)&_pragma=busy_timeout(5000)"))
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -304,6 +377,9 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	if err := ownConditions(db); err != nil {
+		return err
+	}
+	if err := addSessions(db); err != nil {
 		return err
 	}
 	return quietClock(db)

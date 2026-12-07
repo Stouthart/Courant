@@ -71,6 +71,22 @@
 <button class="seg{{if not .LogoOn}} on{{end}}" name="logo" value="hide" aria-pressed="{{not .LogoOn}}">Hide</button>
 </form>
 {{end}}</section>
+{{end}}{{if .Sec.On}}<section class="section" id="security">
+<div class="head"><h2>Security</h2><span class="meta">{{num .Sec.Browsers}} {{if eq .Sec.Browsers 1}}browser{{else}}browsers{{end}} signed in</span></div>
+<p class="meta">Signing in takes a password of 12 characters or more. A new one signs every other browser out.</p>
+<div class="inline">
+<form method="post" action="/logout"><button class="pill">Sign out</button></form>
+<form method="post" action="/logout"><input type="hidden" name="all" value="1"><button class="pill">Sign out everywhere</button></form>
+</div>
+{{with .Sec.Note}}<p class="note" role="status">{{.}}</p>
+{{end}}{{with .Sec.Err}}<p class="err" role="alert">{{.}}</p>
+{{end}}<form class="pwform" method="post" action="/settings/password"><input type="hidden" name="back" value="{{.Here}}">
+<label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required maxlength="1000"></label>
+<label class="field"><span>New password</span><input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="1000" required></label>
+<label class="field"><span>New password again</span><input type="password" name="again" autocomplete="new-password" minlength="12" maxlength="1000" required></label>
+<button class="pill primary">Change password</button>
+</form>
+</section>
 {{end}}<section class="section" id="keys">
 <h2>Keyboard shortcuts</h2>
 <p class="meta">On Windows, ⌃⌥ is Alt (Alt and Shift in Firefox).</p>

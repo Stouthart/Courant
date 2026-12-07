@@ -3,6 +3,8 @@
 *.db
 *.db-shm
 *.db-wal
+password
+.courant-write-*.tmp
 # Private keys live in ../keys/Courant, outside the repo; these lines only catch one copied in by mistake.
 *.key
 *.pem

@@ -224,14 +224,14 @@ func TestSearchPage(t *testing.T) {
 		return rec.Body.String()
 	}
 	page := get("/search", false)
-	if !strings.Contains(page, `<form class="find phone" method="get" action="/search" role="search">`) ||
-		strings.Count(page, " autofocus>") != 2 || strings.Count(page, `<option value="0">All folders</option>`) != 2 ||
+	if strings.Count(page, `role="search"`) != 1 ||
+		strings.Count(page, " autofocus>") != 1 || strings.Count(page, `<option value="0">All folders</option>`) != 1 ||
 		strings.Contains(page, `class="chips`) || strings.Contains(page, `class="empty"`) ||
 		!strings.Contains(page, "› Search</title>") {
 		t.Error("the empty search page isn't the bar alone, focused, with All folders")
 	}
-	// The bar's copy for the sidebar: the articles' first row, right before them (.seek + .grid).
-	if !regexp.MustCompile(`</header>\n<form class="find seek desk" method="get" action="/search" role="search">[^§]*?</form>\n<main class="grid" id="main" tabindex="-1">`).
+	// The search bar occupies the row between the header and the articles at every width.
+	if !regexp.MustCompile(`</header>\n<form class="find seek" method="get" action="/search" role="search">[^§]*?</form>\n<main class="grid" id="main" tabindex="-1">`).
 		MatchString(page) {
 		t.Error("with the sidebar, the search bar isn't the first row of the articles")
 	}

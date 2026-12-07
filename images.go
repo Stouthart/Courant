@@ -38,8 +38,8 @@ const (
 	imageWait   = 30 * time.Second // for one image
 	imageJobs   = 8                // images fetched at once, at most
 	imageAccept = "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8,*/*;q=0.5"
-	immutable   = "public, max-age=31536000, immutable"
-	imageLimit  = "5GB" // -images: about 28,000 images of 180 kB, 30 days of most reading
+	immutable   = "private, max-age=31536000, immutable" // private: a shared cache in front must not keep what the sign-in guards
+	imageLimit  = "5GB"                                  // -images: about 28,000 images of 180 kB, 30 days of most reading
 )
 
 // imageTypes are the kinds of image kept, by the extension a copy's file gets, and the type it's served with. No
