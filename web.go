@@ -370,7 +370,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			p.Path += "?" + v.Encode()
 		}
 		if sc.search, sc.folder = ftsQuery(q), fid; sc.search == "" { // no words yet: the search bar alone
-			keptOn(rw, r, p.Path)
+			w.keptOn(rw, r, p.Path)
 			w.render(rw, r, "index", p)
 			return
 		}
@@ -429,7 +429,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	// and a search, which looks for read ones too.
 	sc.unread = !sc.favorites && !p.Search && hideRead(r)
 	p.HideRead = sc.unread
-	if ids := keptOn(rw, r, p.Path); sc.unread { // the ones just opened from here stay, for their hearts
+	if ids := w.keptOn(rw, r, p.Path); sc.unread { // the ones just opened from here stay, for their hearts
 		sc.kept = ids
 	}
 	if p.Count, p.Unread, err = w.st.counts(sc, p.Folders, names); err != nil {
@@ -578,7 +578,7 @@ func (w *web) read(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if opened && hideRead(r) && r.URL.Query().Has("back") {
-		keep(rw, r, back(r), id)
+		w.keep(rw, r, back(r), id)
 	}
 	http.Redirect(rw, r, link, http.StatusSeeOther)
 }
@@ -628,7 +628,7 @@ func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := r.Cookie("kept"); err == nil {
-		setChoice(rw, r, "kept", "")
+		w.setChoice(rw, r, "kept", "")
 	}
 	http.Redirect(rw, r, back(r), http.StatusSeeOther)
 }
@@ -692,9 +692,9 @@ func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
 func (w *web) setTheme(rw http.ResponseWriter, r *http.Request) {
 	switch v := r.FormValue("theme"); v {
 	case "light", "dark":
-		setChoice(rw, r, "theme", v)
+		w.setChoice(rw, r, "theme", v)
 	case "system":
-		setChoice(rw, r, "theme", "")
+		w.setChoice(rw, r, "theme", "")
 	default:
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
@@ -706,9 +706,9 @@ func (w *web) setTheme(rw http.ResponseWriter, r *http.Request) {
 func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("read") {
 	case "show":
-		setChoice(rw, r, "read", "show")
+		w.setChoice(rw, r, "read", "show")
 	case "hide":
-		setChoice(rw, r, "read", "")
+		w.setChoice(rw, r, "read", "")
 	default:
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
@@ -720,9 +720,9 @@ func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 func (w *web) setOpen(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("open") {
 	case "tab":
-		setChoice(rw, r, "open", "")
+		w.setChoice(rw, r, "open", "")
 	case "same":
-		setChoice(rw, r, "open", "same")
+		w.setChoice(rw, r, "open", "same")
 	default:
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
@@ -734,9 +734,9 @@ func (w *web) setOpen(rw http.ResponseWriter, r *http.Request) {
 func (w *web) setImages(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("images") {
 	case "sites":
-		setChoice(rw, r, "images", "sites")
+		w.setChoice(rw, r, "images", "sites")
 	case "courant":
-		setChoice(rw, r, "images", "")
+		w.setChoice(rw, r, "images", "")
 	default:
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
@@ -749,9 +749,9 @@ func (w *web) setImages(rw http.ResponseWriter, r *http.Request) {
 func (w *web) setView(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("view") {
 	case "list":
-		setChoice(rw, r, "view", "list")
+		w.setChoice(rw, r, "view", "list")
 	case "cards":
-		setChoice(rw, r, "view", "")
+		w.setChoice(rw, r, "view", "")
 	default:
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return
@@ -828,13 +828,13 @@ func keptKey(path string) string {
 // keptOn is what the list at path keeps on show of the articles opened from it (kept). Going to another list, another
 // folder or feed, All, Favorites or a search, lets them go; another page of the same list doesn't, and neither does
 // a request no one made by going there (navigation), such as a prefetch.
-func keptOn(rw http.ResponseWriter, r *http.Request, path string) []int64 {
+func (w *web) keptOn(rw http.ResponseWriter, r *http.Request, path string) []int64 {
 	list, ids := kept(r)
 	if list == keptKey(path) {
 		return ids
 	}
 	if list != "" && navigation(r) {
-		setChoice(rw, r, "kept", "")
+		w.setChoice(rw, r, "kept", "")
 	}
 	return nil
 }
@@ -842,7 +842,7 @@ func keptOn(rw http.ResponseWriter, r *http.Request, path string) []int64 {
 // keep adds an article opened from list to the ones that list keeps on show (kept), or starts them anew for another
 // list. One opened again moves to the end; past keptMax the oldest goes. The cookie has no expiry: it lasts until
 // another list or Refresh lets it go, or the browser closes.
-func keep(rw http.ResponseWriter, r *http.Request, list string, id int64) {
+func (w *web) keep(rw http.ResponseWriter, r *http.Request, list string, id int64) {
 	key := keptKey(list)
 	previous, ids := kept(r)
 	if previous != key {
@@ -855,13 +855,14 @@ func keep(rw http.ResponseWriter, r *http.Request, list string, id int64) {
 		v[i] = strconv.FormatInt(k, 10)
 	}
 	http.SetCookie(rw, &http.Cookie{Name: "kept", Value: key + "|" + strings.Join(v, "."), Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: w.secureCookies || r.TLS != nil})
 }
 
-// setChoice keeps a device's setting in a cookie for ten years; an empty value forgets it.
-func setChoice(rw http.ResponseWriter, r *http.Request, name, value string) {
+// setChoice keeps a device's setting in a cookie for ten years; an empty value forgets it. Secure as the session
+// cookie's is (secureCookies): behind an HTTPS proxy every cookie goes over HTTPS alone.
+func (w *web) setChoice(rw http.ResponseWriter, r *http.Request, name, value string) {
 	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: r.TLS != nil, MaxAge: 10 * 365 * 24 * 60 * 60}
+		Secure: w.secureCookies || r.TLS != nil, MaxAge: 10 * 365 * 24 * 60 * 60}
 	if value == "" {
 		c.MaxAge = -1
 	}

@@ -460,7 +460,7 @@ func (w *web) uploadLogo(rw http.ResponseWriter, r *http.Request) {
 		http.Redirect(rw, r, logoBack(r, "save"), http.StatusSeeOther)
 		return
 	}
-	setChoice(rw, r, "logo", "")
+	w.setChoice(rw, r, "logo", "")
 	http.Redirect(rw, r, logoBack(r, ""), http.StatusSeeOther)
 }
 
@@ -468,9 +468,9 @@ func (w *web) uploadLogo(rw http.ResponseWriter, r *http.Request) {
 func (w *web) showLogo(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("logo") {
 	case "show":
-		setChoice(rw, r, "logo", "")
+		w.setChoice(rw, r, "logo", "")
 	case "hide":
-		setChoice(rw, r, "logo", "hide")
+		w.setChoice(rw, r, "logo", "hide")
 	default:
 		http.Error(rw, "Bad form.", http.StatusBadRequest)
 		return

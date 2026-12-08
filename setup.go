@@ -73,7 +73,7 @@ func (w *web) setup(rw http.ResponseWriter, r *http.Request) {
 	}
 	if subtle.ConstantTimeCompare([]byte(p.Setup.Token), []byte(w.auth.setup)) != 1 {
 		w.auth.failed(ip)
-		p.Err = "That is not the setup code."
+		p.Err = "That isn't the setup code."
 		w.renderStatus(rw, r, "setup", p, http.StatusForbidden)
 		return
 	}
@@ -83,7 +83,7 @@ func (w *web) setup(rw http.ResponseWriter, r *http.Request) {
 	}
 	pw := r.PostFormValue("password")
 	if pw != r.PostFormValue("again") {
-		problem("The two passwords are not the same.")
+		problem("The two passwords aren't the same.")
 		return
 	}
 	id, err = setPassword(w.auth.file, pw)
@@ -185,9 +185,9 @@ func pwMessage(code, n string) (note, problem string) {
 	case "changed":
 		return "Password changed. Other browsers have to sign in again.", ""
 	case "wrong":
-		return "", "That is not the current password."
+		return "", "That isn't the current password."
 	case "mismatch":
-		return "", "The two new passwords are not the same."
+		return "", "The two new passwords aren't the same."
 	case "short":
 		return "", sentence(errShort)
 	case "long":

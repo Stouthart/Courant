@@ -363,7 +363,7 @@ func (w *web) login(rw http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		w.auth.failed(ip)
-		p.Err = "That is not the password."
+		p.Err = "That isn't the password."
 		w.renderStatus(rw, r, "login", p, http.StatusUnauthorized)
 		return
 	}

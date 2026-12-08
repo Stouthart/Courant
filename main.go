@@ -20,7 +20,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "4.0"
+const version = "4.1"
 
 func main() {
 	if runCommand(os.Args[1:]) { // courant passwd
@@ -29,7 +29,7 @@ func main() {
 	addr := flag.String("addr", ":8843", "listen `address`")
 	dbPath := flag.String("db", "courant.db", "SQLite database `file`")
 	passwordFile := flag.String("password", "", "`file` with the sign-in password's hash (default: password next to the database)")
-	secureCookies := flag.Bool("secure-cookies", false, "always set Secure on the session cookie (for an HTTPS reverse proxy)")
+	secureCookies := flag.Bool("secure-cookies", false, "always set Secure on the cookies (for an HTTPS reverse proxy)")
 	cert := flag.String("cert", "", "TLS certificate `file` (PEM); plain HTTP without it")
 	key := flag.String("key", "", "TLS private key `file` (PEM)")
 	opml := flag.String("import", "", "import feeds from an OPML `file`, then exit")
@@ -123,7 +123,7 @@ func main() {
 				host = h
 			}
 		}
-		log.Printf("Courant is not set up yet. Setup code: %s", w.auth.setup)
+		log.Printf("Courant isn't set up yet. Setup code: %s", w.auth.setup)
 		log.Printf("Open %s://%s%s/setup?token=%s to choose the password.", scheme, host, port, w.auth.setup)
 	}
 	if *cert != "" { // read again once it's renewed (cert.go)

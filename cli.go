@@ -64,7 +64,7 @@ func cmdPasswd(args []string, in *os.File, out io.Writer) error {
 			return err
 		}
 		if string(a) != string(b) {
-			return errors.New("the two are not the same")
+			return errors.New("the two aren't the same")
 		}
 		pw = string(a)
 	} else {

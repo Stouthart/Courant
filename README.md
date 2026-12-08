@@ -1,12 +1,12 @@
-<!-- 4.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
 A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, one password to sign in with and no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and the article images come through Courant, which fetches each one from its site once ([Image cache](#image-cache)), or, if you choose, straight from the sites.
 
-<p align="center"><img src="docs/screenshot-mac-android.png" width="800" alt="Courant in Safari on a Mac, in light mode: the sidebar with Folders: Favorites, All with 778 unread and the folders from Android to Tech with their counts, Android chosen with 62, and Settings at its foot, Courant 4.0; the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons, and a thin line under the header; and article cards from SamMobile, Android Authority and XDA with their pictures, three across"></p>
+<p align="center"><img src="docs/screenshot-mac-android.png" width="800" alt="Courant in Safari on a Mac, in light mode: the sidebar with Folders: Favorites, All with 1,208 and the folders from Android to Tech with their counts, Android chosen with 168, and Settings at its foot, Courant 4.1; the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons, and a thin line under the header; and article cards from Android Authority and XDA with their pictures, three across"></p>
 
-This is **version 4.0**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 4.1**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
@@ -58,7 +58,7 @@ The second build is a static binary of about 15 MB for an arm64 Linux box such a
 | `-addr`    | `:8843`                         | Address and port to listen on                                                    |
 | `-db`      | `courant.db`                    | The SQLite database, a file by whatever name; created if it isn't there          |
 | `-password` | `password` next to the database | The file with the sign-in password's hash; see [Signing in](#signing-in)         |
-| `-secure-cookies` | off                     | Set Secure on the session cookie when behind an HTTPS reverse proxy               |
+| `-secure-cookies` | off                     | Set Secure on every cookie when behind an HTTPS reverse proxy                     |
 | `-cert`    |                                 | TLS certificate (PEM); without it, plain HTTP                                    |
 | `-key`     |                                 | TLS private key (PEM), with `-cert`                                              |
 | `-import`  |                                 | Add the feeds in an OPML file, then exit; feeds already there are left as they are |
@@ -95,7 +95,7 @@ Over plain HTTP the password crosses the network as it is typed: use HTTPS (see 
 
 ## Docker
 
-An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`4.0`), by major version (`4`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
+An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`4.1`), by major version (`4`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
 
 ```sh
 docker run -d --name courant -p 8843:8843 -v courant:/data ghcr.io/stouthart/courant
@@ -108,7 +108,7 @@ Then read its log for the setup code, `docker logs courant`, and open `http://<t
 - **HTTPS**, which installing the app needs, is a proxy in front or Courant's own: mount a folder with the certificate and the key, readable by user 65532, and name them, as in `-v /path/to/certs:/certs:ro … ghcr.io/stouthart/courant -cert /certs/home.crt -key /certs/home.key` (see [Certificate](#certificate)).
 - **The time zone** is UTC unless you give one: `-e TZ=Europe/Amsterdam`.
 - **Your feeds** from another reader, once, before the first start: `docker run --rm -v courant:/data -v "$PWD":/in:ro ghcr.io/stouthart/courant -import /in/feeds.opml`.
-- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:4` follows the 4.x versions, a full version such as `:4.0` stays where it is. From 3.x the first start is in setup: read the log for the code.
+- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:4` follows the 4.x versions, a full version such as `:4.1` stays where it is. From 3.x the first start is in setup: read the log for the code.
 
 With Docker Compose:
 

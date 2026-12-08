@@ -1,8 +1,13 @@
-<!-- 4.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 4.1 - December 2026
+
+- **Every cookie Secure behind an HTTPS proxy:** `-secure-cookies` now sets Secure on the device's choices (Appearance, Read articles, Open articles, View, Images, the logo) and on the articles kept on show too, not only on the session cookie.
+- **One voice in the messages:** the sign-in, setup and password messages and the log use contractions throughout ("That isn't the password.", "The two passwords aren't the same.", "Courant isn't set up yet.").
 
 ## 4.0 - December 2026
 

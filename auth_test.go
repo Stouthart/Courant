@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"html"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -169,7 +170,7 @@ func TestLogin(t *testing.T) {
 	}
 	// A wrong password gets no cookie and no hint.
 	rec = l.do("POST", "/login", url.Values{"password": {"not the password"}}, "")
-	if rec.Code != 401 || len(rec.Result().Cookies()) != 0 || !strings.Contains(rec.Body.String(), "That is not the password.") ||
+	if rec.Code != 401 || len(rec.Result().Cookies()) != 0 || !strings.Contains(html.UnescapeString(rec.Body.String()), "That isn't the password.") ||
 		rec.Result().Header.Get("Content-Type") != "text/html; charset=utf-8" {
 		t.Errorf("a wrong password: %d %v", rec.Code, rec.Result().Cookies())
 	}
@@ -316,6 +317,44 @@ func TestSecureSessionBehindProxy(t *testing.T) {
 		}
 	}
 	t.Error("logout did not clear the Secure session cookie")
+}
+
+// TestSecureChoicesBehindProxy: behind the HTTPS proxy (-secure-cookies) every cookie Courant sets is Secure, the
+// device's choices and the articles kept on show too, over plain HTTP from the proxy; and the same, forgotten.
+func TestSecureChoicesBehindProxy(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		l := withPassword(t)
+		l.w.secureCookies = secure
+		c := l.signIn("")
+		for _, ask := range []struct {
+			path string
+			form url.Values
+		}{
+			{"/settings/theme", url.Values{"theme": {"dark"}}},
+			{"/settings/theme", url.Values{"theme": {"system"}}}, // forgotten: the cookie that clears is Secure as well
+			{"/settings/read", url.Values{"read": {"show"}}},
+			{"/settings/open", url.Values{"open": {"same"}}},
+			{"/settings/view", url.Values{"view": {"list"}}},
+			{"/settings/images", url.Values{"images": {"sites"}}},
+		} {
+			path, form := ask.path, ask.form
+			rec := l.do(http.MethodPost, path, form, "", c)
+			cookies := rec.Result().Cookies()
+			if len(cookies) == 0 {
+				t.Errorf("secure %v, %s %v: no cookie set", secure, path, form)
+			}
+			for _, got := range cookies {
+				if got.Secure != secure {
+					t.Errorf("secure %v, %s %v: cookie %s has Secure %v", secure, path, form, got.Name, got.Secure)
+				}
+			}
+		}
+		rec := httptest.NewRecorder()
+		l.w.keep(rec, httptest.NewRequest(http.MethodGet, "/", nil), "/", 1)
+		if got := rec.Result().Cookies(); len(got) != 1 || got[0].Secure != secure {
+			t.Errorf("secure %v, the articles kept: %+v", secure, got)
+		}
+	}
 }
 
 func TestSessionTime(t *testing.T) {
@@ -506,7 +545,7 @@ func TestSetup(t *testing.T) {
 	// A wrong code sets nothing, and the tries are counted.
 	for range 4 {
 		if r := l.setupForm("not the code", testPassword, testPassword, "10.0.0.1"); r.Code != 403 ||
-			!strings.Contains(r.Body.String(), "not the setup code") || r.Result().Header.Get("Content-Type") != "text/html; charset=utf-8" {
+			!strings.Contains(html.UnescapeString(r.Body.String()), "That isn't the setup code.") || r.Result().Header.Get("Content-Type") != "text/html; charset=utf-8" {
 			t.Fatalf("a wrong code: %d", r.Code)
 		}
 	}
@@ -517,7 +556,7 @@ func TestSetup(t *testing.T) {
 		t.Fatal("a password was set with a wrong code")
 	}
 	// The right code with a bad password sets nothing either.
-	if r := l.setupForm(token, testPassword, "something else entirely", "10.0.0.2"); r.Code != 422 || !strings.Contains(r.Body.String(), "not the same") {
+	if r := l.setupForm(token, testPassword, "something else entirely", "10.0.0.2"); r.Code != 422 || !strings.Contains(html.UnescapeString(r.Body.String()), "aren't the same") {
 		t.Errorf("a mismatch: %d", r.Code)
 	}
 	if r := l.setupForm(token, "short", "short", "10.0.0.2"); r.Code != 422 || !strings.Contains(r.Body.String(), "at least 12") {
@@ -573,15 +612,15 @@ func TestChangePassword(t *testing.T) {
 		return to.RequestURI()
 	}
 	for _, tc := range []struct{ cur, pw, again, want, said string }{
-		{"wrong password here", "a new long password", "a new long password", "/settings?pw=wrong", "That is not the current password."},
-		{testPassword, "a new long password", "something else here", "/settings?pw=mismatch", "not the same"},
+		{"wrong password here", "a new long password", "a new long password", "/settings?pw=wrong", "That isn't the current password."},
+		{testPassword, "a new long password", "something else here", "/settings?pw=mismatch", "aren't the same"},
 		{testPassword, "short", "short", "/settings?pw=short", "at least 12"},
 	} {
 		to := change(tc.cur, tc.pw, tc.again, "10.0.0.7")
 		if to != tc.want {
 			t.Errorf("%q: sent to %q", tc.want, to)
 		}
-		if page := l.do("GET", to, nil, "", c).Body.String(); !strings.Contains(page, tc.said) || !strings.Contains(page, `name="back" value="/settings"`) {
+		if page := l.do("GET", to, nil, "", c).Body.String(); !strings.Contains(html.UnescapeString(page), tc.said) || !strings.Contains(page, `name="back" value="/settings"`) {
 			t.Errorf("settings after %q lacks %q, or still carries it in its forms", tc.want, tc.said)
 		}
 	}
