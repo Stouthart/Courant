@@ -1,8 +1,13 @@
-<!-- 4.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 4.2 - December 2026
+
+- **Folders as tabs without the sidebar:** on a phone, a tablet or a narrower window the folders under the header are plain names now, the chosen one with a blue line under it (Favorites' heart and line green) and a gray line under the one you point at, so they no longer look like the header's buttons. The row starts right under the icons and ends on the header's line, so the header is 16px lower, and more folders fit across. With the sidebar, the folder names are regular rather than medium, as on the tabs.
+- **Chosen folder in the middle in Safari too:** the chosen folder is brought to the middle of the row in Safari as well, where it stayed out of sight to the right, and the row scrolls freely from there. Still no script.
 
 ## 4.1 - December 2026
 
