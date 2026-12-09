@@ -11,16 +11,19 @@ import (
 func TestFeedPaths(t *testing.T) {
 	fs := []folder{{ID: 1, Name: "Music"}, {ID: 2, Name: "All"}}
 	withSlugs(fs) // a folder called All may not take /all: that's where feeds in no folder live
-	paths := feedPaths(fs, []feedName{
+	paths := feedPaths(fs, byTitle([]feedName{
 		{ID: 10, FolderID: 1, Title: "Synthtopia"},
 		{ID: 11, FolderID: 1, Title: "Synthtopia!"}, // same name: numbered, in A-to-Z order
 		{ID: 12, FolderID: 2, Title: "Synthtopia"},  // same name in another folder: no number
 		{ID: 13, FolderID: 0, Title: "Loose Feed"},
 		{ID: 14, FolderID: 1, Title: "B-Side"}, // A to Z in any capitals, not by id: "b side" comes first
 		{ID: 15, FolderID: 1, Title: "b side"},
-	})
+		{ID: 17, FolderID: 1, Title: "Same"},
+		{ID: 16, FolderID: 1, Title: "same"}, // equal sort key: smaller id first, even if it was listed second
+	}))
 	for id, want := range map[int64]string{10: "/music/synthtopia", 11: "/music/synthtopia-2",
-		12: "/all-2/synthtopia", 13: "/all/loose-feed", 14: "/music/b-side-2", 15: "/music/b-side"} {
+		12: "/all-2/synthtopia", 13: "/all/loose-feed", 14: "/music/b-side-2", 15: "/music/b-side",
+		16: "/music/same", 17: "/music/same-2"} {
 		if got := paths[id].Path; got != want {
 			t.Errorf("feed %d: %q, want %q", id, got, want)
 		}

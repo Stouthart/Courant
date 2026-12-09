@@ -483,12 +483,25 @@ func TestImagesSetting(t *testing.T) {
 	}
 
 	page := get("/settings").Body.String()
-	for _, want := range []string{`<h2 id="images">Images</h2><span class="meta">1 image · 1.8 GB of 5.0 GB</span>`,
+	for _, want := range []string{`<h2 id="images">Images</h2><span class="meta good">1 image · 1.8 GB of 5.0 GB</span>`,
 		`<button class="seg on" name="images" value="courant" aria-pressed="true">Courant</button>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("Settings lacks %s", want)
 		}
 	}
+	// The size line is green while the copies are under their limit and the drive has room; gray over the limit (till
+	// the next clean-up) and in the warning color's own line, not green, while the drive is low.
+	green := `<span class="meta good">1 image`
+	limit, floor := c.limit, c.floor
+	c.limit = 1_000_000_000
+	if strings.Contains(get("/settings").Body.String(), green) {
+		t.Error("the Images line is green over its limit")
+	}
+	c.limit, c.floor = limit, math.MaxUint64
+	if page := get("/settings").Body.String(); strings.Contains(page, green) || !strings.Contains(page, `<p class="err">`) {
+		t.Error("the Images line is green with the drive low, or lacks its warning")
+	}
+	c.floor = floor
 	rec := post("sites")
 	cookie := rec.Result().Cookies()
 	if rec.Code != http.StatusSeeOther || len(cookie) != 1 || cookie[0].Name != "images" || cookie[0].Value != "sites" {

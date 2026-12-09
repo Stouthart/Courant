@@ -1,4 +1,4 @@
-<!-- 4.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
@@ -9,13 +9,13 @@ A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a
 <img src="docs/screenshot-tabs-dark.png" width="400" alt="Courant on the same Mac in dark mode, in a window without the sidebar: the app's icon and Courant › Android, 7 feeds, with the refresh icon, the search and list view capsule and the gear; under them the folders as tabs, from the heart and All with 1,253 to Science, Android chosen with 166 and a blue line under it; and article cards from Android Authority, XDA, Android Headlines and 9to5Google with their pictures, three across">
 </p>
 
-This is **version 4.2**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 4.3**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
 - **Cards** with image, title, source, age and the first lines of the summary: beside the sidebar two to six, as many as fit, each the same width; without it, on a phone, a tablet or a narrower window, one to three across, filling the width. A card without an image keeps its text level with its neighbors. An article you opened stays, with a gray title and its image in faded black and white; while read articles are hidden, on the list you opened it from, until you go to another list or Refresh. The counts are of the unread ones from the last 24 hours: an older one you haven't opened stays as it is, but no longer counts.
 - **List**: the articles as rows instead, each with a small picture, its title and its source, to skim more at once, three cards wide at most; per device, in Settings, or with the toggle beside the magnifier wherever two cards fit across.
-- **Folders** in a sidebar on a wide screen, under **Favorites** and **All**, with **Settings** at its foot; on a phone, a tablet or a narrower window as tabs along the top, a line under the chosen one, which is brought to the middle of the row, as far as the row's ends allow. A to Z, each with its unread count, and an address of its own, such as `/tech`. The app's icon, with the green **Courant** at the top of the sidebar, or leading the header without it, leads back to all of them. The heading of All or a folder says how many feeds it has.
+- **Folders** in a sidebar on a wide screen, under **Favorites** and **All**, with **Settings** at its foot, and under each folder its feeds, A to Z with their unread counts, which a chevron at its end shows or hides (no script: only a click on it changes that, the folder's name just goes to the folder, and a page starts with the feeds hidden, except a feed's own page, which shows its folder's so the feed you're reading is in view and the one chosen); on a phone, a tablet or a narrower window as tabs along the top, a line under the chosen one, which is brought to the middle of the row, as far as the row's ends allow. A to Z, each with its unread count, and an address of its own, such as `/tech`. The app's icon, with the green **Courant** at the top of the sidebar, or leading the header without it, leads back to all of them. The heading of All or a folder says how many feeds it has.
 - **One feed** at a time: tap the source name on a card, or a feed's name on the Feeds page, for its articles alone, at an address such as `/music/synthtopia`. Its heading says how many of them are unread, after its folder, the way back to it, where two cards fit across.
 - **Favorites**: point at a card and tap its heart to keep the article; the heart before **All** lists your favorites, kept past the 30 days until you take them out; it's green, as the hearts are, while you're there and under the pointer. On a touch screen, swipe a card to the left and tap the heart that comes into view, to keep the article or take a favorite out; a favorite shows its filled heart without a swipe, as a sign, except on Favorites, where every card is one. Removing a feed removes its favorites with it, as its form says. The Feeds page exports them as an RSS file and imports one; see [Backups](#backups).
 - **Search**: the magnifier at the top finds articles by the words of their title and summary, all of them, as the beginnings of words (`synth` finds Synthtopia), accents aside, or as a phrase in quotes; up to 20 words count. A minus right before a word or a phrase leaves out the articles that have it (`synth -review`, `synth -"drum machine"`), and `OR` in capitals between two takes either, so `moog OR korg sequencer -review` finds one of the first two, with the third, without the last; a search of only words to leave out finds nothing. It searches every folder, or one you choose, read articles too, newest first, with how many it found in the heading; beside the sidebar its bar heads the results, staying in place as they scroll, and elsewhere it takes the tabs' place; tapped in a folder, it starts on that folder, and tapped again, it closes the search, back to the page it was opened on. Its address keeps the words, such as `/search?q=synth`.
@@ -98,7 +98,7 @@ Over plain HTTP the password crosses the network as it is typed: use HTTPS (see 
 
 ## Docker
 
-An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`4.2`), by major version (`4`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
+An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`4.3`), by major version (`4`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
 
 ```sh
 docker run -d --name courant -p 8843:8843 -v courant:/data ghcr.io/stouthart/courant
@@ -111,7 +111,7 @@ Then read its log for the setup code, `docker logs courant`, and open `http://<t
 - **HTTPS**, which installing the app needs, is a proxy in front or Courant's own: mount a folder with the certificate and the key, readable by user 65532, and name them, as in `-v /path/to/certs:/certs:ro … ghcr.io/stouthart/courant -cert /certs/home.crt -key /certs/home.key` (see [Certificate](#certificate)).
 - **The time zone** is UTC unless you give one: `-e TZ=Europe/Amsterdam`.
 - **Your feeds** from another reader, once, before the first start: `docker run --rm -v courant:/data -v "$PWD":/in:ro ghcr.io/stouthart/courant -import /in/feeds.opml`.
-- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:4` follows the 4.x versions, a full version such as `:4.2` stays where it is. From 3.x the first start is in setup: read the log for the code.
+- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:4` follows the 4.x versions, a full version such as `:4.3` stays where it is. From 3.x the first start is in setup: read the log for the code.
 
 With Docker Compose:
 
@@ -164,7 +164,7 @@ On Android 17, a browser needs permission to reach the home network: allow **Nea
 
 A card's image comes through Courant: the first time a browser asks for one, Courant fetches it from its site, keeps a copy in an `images` folder next to the database, and sends that once it's whole. From then on, any of your devices gets the copy. Your browser then asks no other site for anything, an `http://` image comes over HTTPS like the page, and each image crosses the internet once, but only the images someone looks at.
 
-- **Images** in Settings chooses, per device: **Courant**, the default, or **Sites**, which loads them from the sites, as before. The card shows how many images Courant keeps, their size, and the most they may take.
+- **Images** in Settings chooses, per device: **Courant**, the default, or **Sites**, which loads them from the sites, as before. The card shows how many images Courant keeps, their size, and the most they may take, in green while they're under it and the drive has room.
 - It keeps JPEG, PNG, GIF, WebP and AVIF, by their first bytes, whatever the site calls them, up to 16 MB, as the site serves them; asking for AVIF and WebP first, it often gets those. Not SVG: it's a document, which can hold scripts.
 - An image Courant can't fetch shows as the card's gray, 16:9 as any image: the browser is never sent to the site. It's tried again after a minute when the failure may pass (no answer, as while the network starts after a restart; a busy or failing site; an image cut off), or as late as the site asks, up to a day; after a day when the site has no such image, or sends what isn't one. **Sites** shows whatever the sites send it.
 - One image is fetched once: the same picture on several cards, or on two devices at once, waits for the first request. Eight are fetched at a time, at most. A browser that scrolls past doesn't stop it.

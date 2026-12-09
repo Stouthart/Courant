@@ -9,7 +9,7 @@
   --card: light-dark(#FAFAFD, #191A1B);
   --panel: light-dark(#F0F0F3, #202122);
   --divider: light-dark(#E2E2E5, #2A2B2C);
-  --head-line: var(--panel); /* under the header: the panels', a shade off the sidebar's ground, darker in light, lighter in dark */
+  --head-line: var(--panel); /* under the header: a shade off the sidebar's ground, darker in light, lighter in dark */
   --text: light-dark(#202020, #BFBFBF);
   --text2: light-dark(#606060, #8C8C8C);
   --accent: light-dark(#0069CC, #297AA0);
@@ -22,6 +22,7 @@
   --warning: light-dark(#AD0707, #F48771);
   --gap: 16px;
   --quick: .1s; /* how long a change under the pointer takes, a color, a fade or a turn: all alike */
+  --note-time: 10s; /* how long a note after an action stays */
   --tile: 316px; /* a card, and the sidebar's content: everything wide is built from it */
   --l: max(16px, env(safe-area-inset-left));
   --r: max(16px, env(safe-area-inset-right));
@@ -181,10 +182,12 @@ form { margin: 0; }
   padding: 8px 16px 8px 8px;
 }
 
-.list a + a { border-top: 1px solid var(--divider); }
+.list a + a, .list > a + .node, .list > .node + a, .list > .node + .node { border-top: 1px solid var(--divider); }
 
 /* Inside what clips them (the sidebar's folders, a folder on the Feeds page, the tabs' row), focus rings go inside. */
-.list a:focus-visible, .group > summary:focus-visible, .chip:focus-visible { outline-offset: -2px; }
+.list a:focus-visible, .fold:focus-visible, .group > summary:focus-visible, .chip:focus-visible {
+  outline-offset: -2px;
+}
 
 .art {
   display: grid;
@@ -205,13 +208,71 @@ form { margin: 0; }
   white-space: nowrap;
 }
 
-.side-foot .t { font-weight: 500; } /* Settings, a title over its version; the folders' names are regular, as the tabs' */
+/* Settings, a title over its version; the folders' names are regular, as the tabs'. */
+.side-foot .t { font-weight: 500; }
 
 .list .n { color: var(--text2); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .side .on .t { color: var(--accent-text); }
 
 .side .on .art { background: var(--chosen); color: var(--accent-text); }
+
+/* A folder with feeds in it, in the sidebar: its row holds the folder's link and, at its end, the chevron that shows
+   or hides its feeds. The chevron is a checkbox of its own, with nothing of a checkbox left but its state: it lies over
+   the row's end in a 44px square (the row's height) for a finger, its glyph a mask on its ::before, turned over while
+   it's checked, and what's checked shows the feeds under it. The name is a link that only goes to the folder. A
+   page starts with them all hidden but for a feed's own page, where its folder is checked and the feed is marked.
+   The name's row leaves the chevron its room (8px, the glyph's 20px and the gap it stands in from the edge). The
+   feeds are rows under it, in line with its name, a size smaller and gray, 4.5px above and below, the open one and
+   the one under the pointer in green; no hairlines between them: the folders' are the card's. The list's top is
+   drawn up 7px under the folder's row (its 8px of padding and the row's 4.5px made the name's gap to the first feed
+   wider than the feeds' own) and it has 8px under it, so the lines above the name and below the last feed are as far
+   from their text. The chevron stays above that overlap so its whole square works. */
+.node { position: relative; }
+
+.node > a { padding-right: calc(8px + 20px + var(--gap) - 20px * 6 / 24); }
+
+.node > .fold { /* over the fields' checkbox rule below */
+  appearance: none;
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  /* the glyph draws 6 of its 24 units in from its edge; 12px of box around */
+  right: calc(var(--gap) - 20px * 6 / 24 - 12px);
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.fold::before {
+  content: "";
+  display: block;
+  width: 20px;
+  height: 20px;
+  margin: 12px;
+  background: var(--text2);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: rotate var(--quick);
+}
+
+.fold:checked::before { rotate: 180deg; }
+
+.node .sub { display: none; }
+
+.fold:checked ~ .sub { display: block; position: relative; margin-top: -7px; padding-bottom: 8px; }
+
+.list .sub a {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 4.5px 16px 4.5px 48px;
+  font-size: 14px;
+  color: var(--text2);
+}
+
+.list .sub a + a { border-top: 0; }
+
+.side .sub .on .t { color: var(--green); }
 
 /* Settings at the sidebar's foot: a gap above and below its 48px picture; under its name the version, or the feeds
    failing in the warning color, which says it enough: its gear stays gray. */
@@ -232,7 +293,14 @@ form { margin: 0; }
 .warn.spin:active .i { color: var(--warning); }
 
 /* Its circle ends where the folders' counts do: the list's edge (1px) and a row's padding (16px) in from the foot's. */
-.again { position: absolute; top: var(--gap); right: calc(var(--gap) + 17px); height: 48px; display: flex; align-items: center; }
+.again {
+  position: absolute;
+  top: var(--gap);
+  right: calc(var(--gap) + 17px);
+  height: 48px;
+  display: flex;
+  align-items: center;
+}
 
 @media (hover: hover) {
   .again .icon { transition-property: color, background-color, opacity, visibility; }
@@ -258,7 +326,7 @@ form { margin: 0; }
 }
 
 /* Frosted glass where the browser can blur what's behind it: the articles scroll on underneath, blurred, and the
-   header stays readable. Elsewhere, and for reduced transparency (at the end), it stays solid. */
+   header stays readable. Elsewhere it stays solid. */
 @supports (backdrop-filter: blur(1px)) {
   .bar { background: var(--glass); backdrop-filter: blur(20px) saturate(1.8); }
 }
@@ -337,8 +405,9 @@ h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; 
 
 .capsule .icon:not(.on) { background: none; }
 
-/* Settings' key (⌃⌥,) on Feeds and a feed's page without the sidebar, whose ✕ goes back, not to Settings: on a link
-   seen only when focused. It opens Settings as from any page, and again comes back here. Skip to content as well. */
+/* Settings' key (⌃⌥,) on Feeds and a feed's page without the sidebar, whose ✕ goes back, not to Settings: on a
+   link seen only when focused. It opens Settings as from any page, and again comes back here. Skip to content as
+   well. */
 .shortcut:not(:focus), .skip:not(:focus) {
   position: absolute;
   width: 1px;
@@ -365,9 +434,9 @@ h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; 
   font-weight: 500;
 }
 
-main:focus { outline: none; }
-
 main { scroll-margin-top: calc(var(--head) + var(--chips)); }
+
+main:focus { outline: none; }
 
 /* Round icon buttons. */
 .icon {
@@ -525,7 +594,7 @@ h1 .parent, input[type="file"]::file-selector-button {
 .chip.heart.on::after { background: var(--green); }
 
 @media (hover: hover) {
-  .side .favorites:hover .t, .chip.heart:hover { color: var(--green); }
+  .side .favorites:hover .t, .side .sub a:hover .t, .chip.heart:hover { color: var(--green); }
 }
 
 /* Cards: as many whole ones as fit beside the sidebar, six at most, each a card's width (--tile), centered; without
@@ -575,10 +644,14 @@ h1 .parent, input[type="file"]::file-selector-button {
   font-size: 17px;
   font-weight: 500;
   line-height: 1.3;
+}
+
+/* A title and a summary end in an ellipsis after --lines lines: 3, or what a rule sets. */
+.card h2, .sum {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  -webkit-line-clamp: var(--lines, 3);
+  line-clamp: var(--lines, 3);
   overflow: hidden;
 }
 
@@ -675,7 +748,7 @@ h1 .parent, input[type="file"]::file-selector-button {
 
 .rows .card .text { grid-row: auto; grid-column: 2; padding: 0; }
 
-.rows .card h2 { margin: 0 0 2px; font-size: 15px; -webkit-line-clamp: 2; line-clamp: 2; }
+.rows .card h2 { --lines: 2; margin: 0 0 2px; font-size: 15px; }
 
 .rows .sum { display: none; }
 
@@ -734,16 +807,13 @@ h1 .parent, input[type="file"]::file-selector-button {
 }
 
 .meta { margin: 0; color: var(--text2); font-size: 13px; }
+/* After .meta, whose gray it replaces: the images, while they're kept and under their limit. */
+.good { color: var(--green); }
 
 .sum {
   margin: 8px 0 0;
   color: var(--text2);
   font-size: 14px;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
 }
 
 .empty { grid-column: 1 / -1; padding: 48px 0; color: var(--text2); text-align: center; }
@@ -1004,6 +1074,16 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 
 .note.err { color: var(--warning); }
 
+/* What an action said, a confirmation or what went wrong, goes by itself --note-time after its page came: faded, then
+   out of the way. No script: the animation does it and holds its end. What stays: a result in its card (an import's, a
+   changed password), errors on the sign-in and setup forms, and the standing lines (a failing feed, a drive that's
+   nearly full), which say how things are. */
+.pane .note:not(.section > .note), .section > .err[role="alert"] {
+  animation: note-away var(--quick) var(--note-time) forwards;
+}
+
+@keyframes note-away { to { opacity: 0; visibility: hidden; display: none; } }
+
 /* In a card (what an import did, on the Feeds page): its text alone, in line with the card's own, above the rest. */
 .section > .note { margin-bottom: 16px; padding: 0; border: 0; }
 
@@ -1042,13 +1122,15 @@ body:has(.sign) { padding-bottom: 0; }
 
 .sign-card .pill { justify-content: center; }
 
-.sign-card input[name="token"] { padding: 0 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.sign-card input[name="token"] {
+  padding: 0 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+#security > .inline { margin: 0 0 var(--gap); } /* Sign out and Sign out everywhere, above the password form */
 
 /* Settings' Change password: its three fields above its button, never wider than the sign-in card's. */
-#security { scroll-margin-top: calc(var(--head) + var(--gap)); }
-
-#security > .inline { margin: 0 0 var(--gap); } /* Sign out and Sign out everywhere come first, above the password form */
-
 .pwform { display: grid; gap: 12px; width: min(100%, 380px); margin: 0 0 var(--gap); }
 
 .pwform .pill { justify-self: start; }
@@ -1102,9 +1184,4 @@ body:has(.sign) { padding-bottom: 0; }
   h1 .title { margin-left: 0; } /* the trail is the page's own name alone, after the app's icon */
   .section > .head:has(+ .wide):not(:has(~ .inline > form)) { margin-bottom: 0; }
   .pair { grid-template-columns: 1fr; }
-}
-
-/* A solid header for those who asked their device for less transparency. */
-@media (prefers-reduced-transparency: reduce) {
-  .bar, .seek { background: var(--bg); backdrop-filter: none; }
 }

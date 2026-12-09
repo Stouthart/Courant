@@ -38,7 +38,7 @@
 </form>
 </section>
 {{with .Cache}}<section class="section">
-<div class="head"><h2 id="images">Images</h2><span class="meta">{{num .Count}} {{if eq .Count 1}}image{{else}}images{{end}} · {{size .Bytes}} of {{size .Limit}}</span></div>
+<div class="head"><h2 id="images">Images</h2><span class="meta{{if and (le .Bytes .Limit) (not .Low)}} good{{end}}">{{num .Count}} {{if eq .Count 1}}image{{else}}images{{end}} · {{size .Bytes}} of {{size .Limit}}</span></div>
 <p class="meta">From Courant, which fetches each image once and keeps it up to 30 days, or straight from the sites, on this device.</p>
 {{if .Low}}<p class="err">The drive has less than 1 GB free: new images show, but aren't kept.</p>{{end}}
 <form class="segs" method="post" action="/settings/images" aria-labelledby="images"><input type="hidden" name="back" value="{{$.Here}}">

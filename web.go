@@ -74,6 +74,7 @@ type page struct {
 	PrevChip   string
 	Here       string // this page's address, with its cursor, for the hearts on its cards to come back to
 	Folders    []folder
+	Kids       map[int64][]sideFeed // each folder's feeds, A to Z, under its row in the sidebar
 	Total      int
 	Unread     int
 	Count      int // the scope's articles, read or not
@@ -125,22 +126,34 @@ func (p page) SettingsLink() string {
 	return "/settings?back=" + url.QueryEscape(here)
 }
 
-// side reads what the sidebar and the chips show, on every page: the folders with their unread counts, All's, and
-// the feeds failing, which turn the way to Settings to the warning color. The feeds come back too, which the
-// article pages go on with.
-func (w *web) side(p *page) ([]feedName, error) {
+// side reads what the sidebar and the chips show, on every page: the folders with their unread counts and, under
+// each, its feeds; All's count, and the feeds failing, which turn the way to Settings to the warning color. The feeds
+// come back too, A to Z, with their addresses, which the article pages go on with.
+func (w *web) side(p *page) ([]feedName, map[int64]feedAddr, error) {
 	fs, names, total, err := w.st.folders()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	withSlugs(fs)
-	p.Folders, p.Total = fs, total
+	names = byTitle(names)
+	paths := feedPaths(fs, names)
+	p.Folders, p.Total, p.Kids = fs, total, map[int64][]sideFeed{}
 	for _, n := range names {
 		if n.Failing {
 			p.Failing++
 		}
+		if n.FolderID != 0 { // a feed in no folder has no row: All has them, and its page is /all/<feed>
+			p.Kids[n.FolderID] = append(p.Kids[n.FolderID], sideFeed{n.ID, n.Title, paths[n.ID].Path, n.Unread})
+		}
 	}
-	return names, nil
+	return names, paths, nil
+}
+
+// sideFeed is a feed's row in the sidebar, under its folder's.
+type sideFeed struct {
+	ID          int64
+	Title, Path string
+	Unread      int
 }
 
 func newWeb(st *store, f *fetcher, bk *backups) *web {
@@ -283,15 +296,18 @@ func smallForms(h http.Handler, uploads ...string) http.Handler {
 	})
 }
 
-// headers adds the security headers every response gets: no scripts at all, no referrer to the sites, and Courant's
-// pages, images and files for its own pages alone: another site can't embed them, or keep a hold on a page it opened
-// (Cross-Origin-Resource-Policy, Cross-Origin-Opener-Policy). Over HTTPS, HSTS: the browser keeps to HTTPS for
-// Courant's name for a year, its other names aside.
+// headers adds the security headers every response gets: no scripts at all, a referrer for Courant itself alone, and
+// Courant's pages, images and files for its own pages alone: another site can't embed them, or keep a hold on a page
+// it opened (Cross-Origin-Resource-Policy, Cross-Origin-Opener-Policy).
+// Not no-referrer: with it a browser sends its forms with Origin: null, and over plain HTTP to an address on the LAN,
+// where it sends no Sec-Fetch-Site either, the cross-origin check refuses them: the setup form of a Docker install
+// opened at http://<the machine>:8843 among them. A site Courant links to gets no referrer either way. Over HTTPS,
+// HSTS: the browser keeps to HTTPS for Courant's name for a year, its other names aside.
 func headers(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		hd := rw.Header()
 		hd.Set("Content-Security-Policy", csp)
-		hd.Set("Referrer-Policy", "no-referrer")
+		hd.Set("Referrer-Policy", "same-origin")
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("Cross-Origin-Resource-Policy", "same-origin")
 		hd.Set("Cross-Origin-Opener-Policy", "same-origin")
@@ -316,12 +332,11 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	p := page{Title: "All", Path: "/", List: listView(r), NewTab: newTab(r)}
-	names, err := w.side(&p)
+	names, paths, err := w.side(&p)
 	if err != nil {
 		w.fail(rw, err)
 		return
 	}
-	paths := feedPaths(p.Folders, names)
 	p.Here = r.URL.RequestURI()
 
 	var sc scope
@@ -676,7 +691,7 @@ func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
 			p.LogoV, p.LogoOn, p.LogoIs = "/logo?v="+s.V, !logoHidden(r), logoKind(s)
 		}
 	}
-	_, err := w.side(&p)
+	_, _, err := w.side(&p)
 	if err == nil {
 		p.Totals, err = w.st.feedTotals()
 		p.Checking = p.Totals.Failing > 0 && w.f.checkingFailing()
@@ -934,13 +949,8 @@ type feedAddr struct {
 	FolderID          int64
 }
 
-// feedPaths gives every feed its address. Folders need their slugs set (withSlugs); a feed's name is unique within
-// its folder, adding -2, -3 … in A-to-Z order, so the numbering is the same on every page.
-func feedPaths(fs []folder, names []feedName) map[int64]feedAddr {
-	folderSlug := map[int64]string{0: "all"}
-	for _, f := range fs {
-		folderSlug[f.ID] = f.Slug
-	}
+// byTitle orders feeds case-insensitively, breaking ties by id.
+func byTitle(names []feedName) []feedName {
 	type keyed struct {
 		feedName
 		key string // its title in lower case, made once rather than at every comparison
@@ -950,9 +960,23 @@ func feedPaths(fs []folder, names []feedName) map[int64]feedAddr {
 		sorted[i] = keyed{n, strings.ToLower(n.Title)}
 	}
 	slices.SortFunc(sorted, func(a, b keyed) int { return cmp.Or(cmp.Compare(a.key, b.key), cmp.Compare(a.ID, b.ID)) })
+	out := make([]feedName, len(sorted))
+	for i, k := range sorted {
+		out[i] = k.feedName
+	}
+	return out
+}
+
+// feedPaths gives every feed its address. Folders need their slugs set (withSlugs) and names must be in byTitle
+// order so collisions get the same -2, -3 … suffixes on every page.
+func feedPaths(fs []folder, names []feedName) map[int64]feedAddr {
+	folderSlug := map[int64]string{0: "all"}
+	for _, f := range fs {
+		folderSlug[f.ID] = f.Slug
+	}
 	taken := map[int64]map[string]bool{}
 	paths := make(map[int64]feedAddr, len(names))
-	for _, n := range sorted {
+	for _, n := range names {
 		if taken[n.FolderID] == nil {
 			taken[n.FolderID] = map[string]bool{}
 		}

@@ -1,8 +1,16 @@
-<!-- 4.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 4.3 - December 2026
+
+- **Feeds under their folders in the sidebar:** each folder with feeds in it has a chevron at its end that shows or hides them: its feeds, A to Z, with their unread counts, a size smaller and in gray, in green when chosen or under the pointer. The chevron is a checkbox of its own, so with no script only a click on it changes anything: the folder's name goes to the folder and opens or closes nothing. A page starts with the feeds hidden, except a feed's own page, which shows its folder's: the feed you're reading is in view, the chosen row, and its folder's row plain. Feeds in no folder have no row, as nothing is under All; a folder with no feeds has no chevron.
+- **Images in green:** the size line of Settings' Images card is green while the copies are under their limit and the drive has room, and gray otherwise.
+- **Notes go by themselves:** what an action says, such as "Feed added." or what went wrong, goes away after ten seconds, with no script. What stays: a result in its card (an import's, a changed password), errors on the sign-in and setup forms, and the lines that say how things are (a failing feed, a drive that's nearly full).
+- **Same-origin referrers:** pages send `Referrer-Policy: same-origin`, so a form on a plain `http://` address, as the first start in Docker has, is no longer refused for coming from "null".
+- **Wording:** "That folder isn't there any more; choose another."
 
 ## 4.2 - December 2026
 

@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"fmt"
 	"html"
 	"io"
@@ -466,7 +467,7 @@ func TestSidebar(t *testing.T) {
 		t.Fatal("no feed link on /news")
 	}
 	for path, want := range map[string]string{
-		"/": "page>/", "/news": "page>/news", "/favorites": "page>/favorites", feed[1]: "true>/news",
+		"/": "page>/", "/news": "page>/news", "/favorites": "page>/favorites", feed[1]: "page>" + feed[1],
 		"/search?q=t": "", "/settings": "", "/settings?back=%2Fnews": "", // lit there, but closing: not this page
 		"/feeds": "true>/settings?back=%2Ffeeds",
 	} {
@@ -504,6 +505,106 @@ func TestSidebar(t *testing.T) {
 		!strings.Contains(news, `<span class="t">News</span><span class="n">1</span>`) ||
 		strings.Contains(news, `<span class="t">Music</span><span class="n">`) {
 		t.Error("the sidebar's counts aren't All 1, News 1 and none for Music")
+	}
+}
+
+// TestSidebarFeeds checks the feeds under their folders in the sidebar: A to Z in any capitals, with their unread
+// counts, titles escaped; a folder open on its feeds' pages only; the feed shown the
+// chosen row and its folder's plain; none under All, for a feed in no folder or a folder with none.
+func TestSidebarFeeds(t *testing.T) {
+	st := newTestStore(t)
+	news := mustFolder(t, st, "News")
+	music := mustFolder(t, st, "Music")
+	mustFolder(t, st, "Empty")
+	zebra := mustFeed(t, st, news, "https://example.com/z")
+	alpha := mustFeed(t, st, news, "https://example.com/a")
+	synth := mustFeed(t, st, music, "https://example.com/s")
+	loose := mustFeed(t, st, sql.NullInt64{}, "https://example.com/l")
+	st.updateFeed(zebra, "Zebra", "https://example.com/z", news)
+	st.updateFeed(alpha, `<b>alpha</b> & "q"`, "https://example.com/a", news)
+	st.updateFeed(synth, "Synthtopia", "https://example.com/s", music)
+	st.updateFeed(loose, "Loose", "https://example.com/l", sql.NullInt64{})
+	st.addItems(zebra, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: 1000},
+		{GUID: "2", Title: "U", Link: "https://example.com/2", Published: 2000}})
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	side := func(path string) string { // the sidebar's folders, as one string
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		page := rec.Body.String()
+		from := strings.Index(page, `<nav class="list"`)
+		to := strings.Index(page, `</nav>`)
+		if from < 0 || to < from {
+			t.Fatalf("%s: no sidebar in %d bytes", path, len(page))
+		}
+		return page[from:to]
+	}
+	all := side("/")
+	if n := strings.Count(all, `<input class="fold" type="checkbox" aria-label=`); n != 2 { // News and Music; Empty has none
+		t.Errorf("All: %d chevrons, want 2 (News, Music; not Empty)", n)
+	}
+	for _, want := range []string{
+		fmt.Sprintf(`<input class="fold" type="checkbox" aria-label="News: its feeds" aria-controls="side-feeds-%[1]d">
+<div class="sub" id="side-feeds-%[1]d"><a href="/news/b-alpha-b-q"><span class="t">&lt;b&gt;alpha&lt;/b&gt; &amp; &#34;q&#34;</span></a>
+<a href="/news/zebra"><span class="t">Zebra</span><span class="n">2</span></a>
+</div></div>`, news.Int64),
+		fmt.Sprintf(`<input class="fold" type="checkbox" aria-label="Music: its feeds" aria-controls="side-feeds-%[1]d">
+<div class="sub" id="side-feeds-%[1]d"><a href="/music/synthtopia"><span class="t">Synthtopia</span></a>
+</div></div>`, music.Int64),
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("All: the sidebar lacks\n%s\nin\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "Loose") || strings.Contains(all, "/all/") {
+		t.Error("a feed in no folder has a row in the sidebar")
+	}
+	if !strings.Contains(all, `<a href="/empty"`) || strings.Contains(all, `<div class="node"><a href="/empty"`) {
+		t.Error("a folder with no feeds isn't a plain row")
+	}
+	// No page checks a folder but a feed's own page; the folder's name remains a link.
+	checkedOn := regexp.MustCompile(`<input class="fold" type="checkbox" checked aria-label="([^"]+): its feeds"`)
+	for path, want := range map[string]string{"/": "", "/news": "", "/news/zebra": "News", "/music": "", "/music/synthtopia": "Music",
+		"/empty": "", "/all/loose": "", "/favorites": "", "/settings": "", "/search?q=t&folder=1": ""} {
+		sb := side(path)
+		got := ""
+		if m := checkedOn.FindStringSubmatch(sb); m != nil {
+			got = m[1]
+		}
+		if got != want || strings.Count(sb, "checked") > 1 || strings.Contains(sb, "<details") || strings.Contains(sb, "<summary") ||
+			strings.Count(sb, `type="checkbox"`) != 2 {
+			t.Errorf("%s: folder checked %q, want %q, or the wrong chevrons\n%s", path, got, want, sb)
+		}
+	}
+	// The feed shown is the chosen row, and its folder's row plain; on the folder's own page, the folder's.
+	zebraOn := `<a class="on" aria-current="page" href="/news/zebra">`
+	if sb := side("/news/zebra"); !strings.Contains(sb, zebraOn) || strings.Contains(sb, `<a class="on" aria-current="page" href="/news">`) ||
+		strings.Count(sb, `class="on"`) != 1 {
+		t.Errorf("a feed's page: its row isn't the one chosen\n%s", sb)
+	}
+	if sb := side("/news"); strings.Contains(sb, zebraOn) || !strings.Contains(sb, `<a class="on" aria-current="page" href="/news"`) {
+		t.Errorf("a folder's page: the folder's row isn't the one chosen\n%s", sb)
+	}
+	// A feed in no folder keeps All lit, as before.
+	if sb := side("/all/loose"); !strings.Contains(sb, `<a class="on" aria-current="true" href="/"`) {
+		t.Errorf("a loose feed's page: All isn't lit\n%s", sb)
+	}
+	// The chosen feed and the one under the pointer are green, 4px tight; the folders keep the accent.
+	css, err := webFS.ReadFile("web/static/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"padding: 4.5px 16px 4.5px 48px;",
+		"  z-index: 1;\n  top: 0;",
+		`.pane .note:not(.section > .note), .section > .err[role="alert"] {`,
+		".side .sub .on .t { color: var(--green); }",
+		".side .sub a:hover .t,",
+		".node > a { padding-right:",
+		".fold:checked ~ .sub { display: block; position: relative; margin-top: -7px; padding-bottom: 8px; }",
+	} {
+		if !strings.Contains(string(css), want) {
+			t.Errorf("the style sheet lacks %q", want)
+		}
 	}
 }
 
@@ -1453,6 +1554,40 @@ func TestHSTS(t *testing.T) {
 			if got := rec.Header().Get(name); got != "same-origin" {
 				t.Errorf("TLS %v: %s %q, want same-origin", secure, name, got)
 			}
+		}
+	}
+}
+
+// TestReferrerPolicy: a referrer for Courant itself alone. Not no-referrer: a browser then sends its forms with
+// Origin: null, which the cross-origin check refuses over plain HTTP to a LAN address (no Sec-Fetch-Site there). A form
+// that names its own origin passes the check, and one from another site doesn't.
+func TestReferrerPolicy(t *testing.T) {
+	h := headers(http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.WriteHeader(http.StatusNoContent)
+	})))
+	for _, secure := range []bool{false, true} {
+		origin := "http://192.168.8.2:8843"
+		if secure {
+			origin = "https://192.168.8.2:8843"
+		}
+		r := httptest.NewRequest(http.MethodPost, origin+"/setup", nil)
+		r.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if got := rec.Header().Get("Referrer-Policy"); got != "same-origin" {
+			t.Errorf("TLS %v: Referrer-Policy %q, want same-origin", secure, got)
+		}
+		if rec.Code != http.StatusNoContent {
+			t.Errorf("TLS %v: a form from its own page got %d", secure, rec.Code)
+		}
+	}
+	for _, origin := range []string{"null", "http://example.com"} {
+		r := httptest.NewRequest(http.MethodPost, "http://192.168.8.2:8843/setup", nil)
+		r.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("Origin %q got %d, want 403", origin, rec.Code)
 		}
 	}
 }

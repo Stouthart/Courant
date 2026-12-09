@@ -37,9 +37,11 @@
 
 {{/* The sidebar, on a wide screen, one column of the page: the app's icon and name, as tall as the header, the way to
    All; the folders, as a phone has them as chips: Favorites, All and each folder with its unread count, the open one
-   chosen; and Settings at the foot, with the version, or in the warning color the feeds failing. It stays while the
-   articles scroll, and scrolls on its own when it's longer than the window. Its keys are the chips' and the gear's,
-   on the same addresses. */}}
+   chosen; under a folder with feeds in it, those, A to Z, which a chevron at its end shows or hides: a checkbox of its
+   own, no script (the name is a link that goes to the folder and nothing else). The feeds start hidden except on a
+   feed's own page, where its folder opens and the feed's row is chosen. Feeds in no folder have no row: All has them.
+   Settings is at the foot, with the version or the number of feeds failing. The sidebar scrolls on its own when it's
+   longer than the window. Its keys are the chips' and the gear's, on the same addresses. */}}
 {{define "side"}}<aside class="side">
 <div class="side-head"><a class="brand" href="/" accesskey="a" title="All · ⌃⌥A">{{template "mark" "side"}}Courant</a></div>
 <div class="side-body">
@@ -47,8 +49,11 @@
 <nav class="list" aria-label="Folders">
 <a class="favorites{{if .Favorites}} on{{end}}"{{if .Favorites}} aria-current="page"{{end}} href="/favorites" accesskey="f" title="Favorites · ⌃⌥F"><span class="art">{{template "i-heart"}}</span><span class="t">Favorites</span></a>
 {{$all := and (eq .Folder 0) (not .Favorites) (not .Search) (not .Settings)}}<a{{if $all}} class="on" aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/"{{if eq .NextChip "/"}} accesskey="k"{{else if eq .PrevChip "/"}} accesskey="j"{{end}}><span class="art">{{template "i-feed"}}</span><span class="t">All</span>{{with .Total}}<span class="n">{{num .}}</span>{{end}}</a>
-{{range .Folders}}{{$on := and (eq .ID $.Folder) (not $.Search)}}<a{{if $on}} class="on" aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}"{{if eq (printf "/%s" .Slug) $.NextChip}} accesskey="k"{{else if eq (printf "/%s" .Slug) $.PrevChip}} accesskey="j"{{end}}><span class="art">{{template "i-folder"}}</span><span class="t">{{.Name}}</span>{{with .Unread}}<span class="n">{{num .}}</span>{{end}}</a>
-{{end}}</nav>
+{{range .Folders}}{{$on := and (eq .ID $.Folder) (not $.Search)}}{{$kids := index $.Kids .ID}}{{if $kids}}<div class="node">{{end}}<a{{if and $on (not $.Feed)}} class="on" aria-current="page"{{end}} href="/{{.Slug}}"{{if eq (printf "/%s" .Slug) $.NextChip}} accesskey="k"{{else if eq (printf "/%s" .Slug) $.PrevChip}} accesskey="j"{{end}}><span class="art">{{template "i-folder"}}</span><span class="t">{{.Name}}</span>{{with .Unread}}<span class="n">{{num .}}</span>{{end}}</a>{{if $kids}}<input class="fold" type="checkbox"{{if and $on $.Feed}} checked{{end}} aria-label="{{.Name}}: its feeds" aria-controls="side-feeds-{{.ID}}">
+<div class="sub" id="side-feeds-{{.ID}}">{{range $kids}}<a{{if eq .ID $.Feed}} class="on" aria-current="page"{{end}} href="{{.Path}}"><span class="t">{{.Title}}</span>{{with .Unread}}<span class="n">{{num .}}</span>{{end}}</a>
+{{end}}</div></div>
+{{else}}
+{{end}}{{end}}</nav>
 {{with .Logo}}<div class="side-logo"><img src="{{.}}" alt="Logo"></div>
 {{end}}</div>
 <div class="side-foot"><a{{if .Settings}} class="on"{{if ne .Path "/settings"}} aria-current="true"{{end}}{{end}} href="{{.SettingsLink}}" accesskey="," title="{{if eq .Path "/settings"}}Close Settings{{else}}Settings{{end}}{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥,"><span class="art">{{template "i-settings"}}</span><span class="txt"><span class="t">Settings</span>{{with .Failing}}<span class="meta err">{{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing</span>{{else}}<span class="meta">Courant {{version}}</span>{{end}}</span></a>{{if .Failing}}<form class="again" method="post" action="/feeds/check-failing"><input type="hidden" name="back" value="{{or .Here .Path}}"><button class="icon warn spin" title="Check failing feeds" aria-label="Check failing feeds">{{template "i-refresh"}}</button></form>{{end}}</div>

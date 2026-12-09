@@ -126,7 +126,7 @@ func (w *web) feedsPage(r *http.Request) (page, error) {
 	case "favorites":
 		p.FavNote, p.Note = p.Note, ""
 	}
-	_, err := w.side(&p)
+	_, _, err := w.side(&p)
 	if err != nil {
 		return p, err
 	}
@@ -150,7 +150,7 @@ func (w *web) feedsPage(r *http.Request) (page, error) {
 	for i, f := range p.Feeds {
 		names[i] = feedName{ID: f.ID, FolderID: f.FolderID, Title: f.Title}
 	}
-	paths := feedPaths(fs, names)
+	paths := feedPaths(fs, byTitle(names))
 	for i := range p.Feeds {
 		p.Feeds[i].Path = paths[p.Feeds[i].ID].Path
 	}
@@ -195,7 +195,7 @@ func (w *web) feeds(rw http.ResponseWriter, r *http.Request) {
 }
 
 // errNoFolder is a form naming a folder that was removed after the form was shown.
-var errNoFolder = errors.New("That folder no longer exists; choose another.")
+var errNoFolder = errors.New("That folder isn't there any more; choose another.")
 
 // folderOf turns the form's folder fields into a folder id: a new name wins over the list's choice; 0 is none.
 func (w *web) folderOf(r *http.Request) (sql.NullInt64, error) {
@@ -301,7 +301,7 @@ func (w *web) editPage(r *http.Request, id int64) (page, error) {
 	if r.URL.Query().Get("msg") == "adding" && (fs[0].LastOK > 0 || fs[0].Errors > 0) {
 		p.Note = notes["added"]
 	}
-	if _, err = w.side(&p); err != nil {
+	if _, _, err = w.side(&p); err != nil {
 		return p, err
 	}
 	p.FolderList, err = w.st.folderList()

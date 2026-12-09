@@ -20,7 +20,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "4.2"
+const version = "4.3"
 
 func main() {
 	if runCommand(os.Args[1:]) { // courant passwd
