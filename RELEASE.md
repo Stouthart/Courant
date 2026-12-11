@@ -1,8 +1,13 @@
-<!-- 4.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 4.4 - December 2026
+
+- **A quiet log, if you like:** with `-quiet`, Courant logs nothing once it's running: only the start (with the setup code on a first start) and why it stopped. The feed checks no longer fill a small system log, such as a router's.
+- **Room above the buttons:** Change password, Add, a feed's Save and Remove sit 16px under the field above them, where they sat 12px close.
 
 ## 4.3 - December 2026
 

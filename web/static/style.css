@@ -957,7 +957,7 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 
 .stack { display: grid; gap: 12px; }
 
-.stack > .pill { justify-self: start; }
+.stack > .pill { justify-self: start; margin-top: 4px; } /* 16px under the last field, as a label's text sits */
 
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
@@ -1133,7 +1133,7 @@ body:has(.sign) { padding-bottom: 0; }
 /* Settings' Change password: its three fields above its button, never wider than the sign-in card's. */
 .pwform { display: grid; gap: 12px; width: min(100%, 380px); margin: 0 0 var(--gap); }
 
-.pwform .pill { justify-self: start; }
+.pwform .pill { justify-self: start; margin-top: 4px; } /* as .stack's */
 
 .section > p.err + .pwform { margin-top: 12px; } /* a gap under what went wrong, which has 6px */
 

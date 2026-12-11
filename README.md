@@ -1,15 +1,15 @@
-<!-- 4.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
 A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, one password to sign in with and no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and the article images come through Courant, which fetches each one from its site once ([Image cache](#image-cache)), or, if you choose, straight from the sites.
 
 <p align="center">
-<img src="docs/screenshot-sidebar-light.png" width="400" alt="Courant in Safari on a Mac, in light mode, with the sidebar: Folders: Favorites, All with 1,253 and the folders from Android to Tech with their counts, Android chosen in blue with 166, and Settings at its foot, Courant 4.2; the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons; and article cards from Android Authority, XDA and Android Headlines with their pictures, two across, the first one pointed at, its title blue and a heart on its source line">
-<img src="docs/screenshot-tabs-dark.png" width="400" alt="Courant on the same Mac in dark mode, in a window without the sidebar: the app's icon and Courant › Android, 7 feeds, with the refresh icon, the search and list view capsule and the gear; under them the folders as tabs, from the heart and All with 1,253 to Science, Android chosen with 166 and a blue line under it; and article cards from Android Authority, XDA, Android Headlines and 9to5Google with their pictures, three across">
+<img src="docs/screenshot-sidebar-light.png" width="400" alt="Courant in Safari on a Mac, in light mode, with the sidebar: Folders: Favorites, All with 1,308 and the folders from Android to Tech with their counts and a chevron each, Android chosen in blue with 181, and Settings at its foot, Courant 4.4; the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons; and article cards from XDA and Android Headlines with their pictures, two across">
+<img src="docs/screenshot-tabs-dark.png" width="400" alt="Courant on the same Mac in dark mode, in a window without the sidebar: the app's icon and Courant › Android, 7 feeds, with the refresh icon, the search and list view capsule and the gear; under them the folders as tabs, from the heart and All with 1,308 to Science, Android chosen with 181 and a blue line under it; and article cards from XDA and Android Headlines with their pictures, three across">
 </p>
 
-This is **version 4.3**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 4.4**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
@@ -68,6 +68,7 @@ The second build is a static binary of about 15 MB for an arm64 Linux box such a
 | `-delay`   | `30s`                           | Wait before the first check, so the clock can sync after a boot                   |
 | `-backups` | `backups` next to the database  | Folder for the OPML backups                                                      |
 | `-images`  | `5GB`                           | Most the [image cache](#image-cache) may take, such as `500MB` or `20GB`; `0` for none, so the images come from the sites |
+| `-quiet`   | off                             | Log nothing once it's running; the start (with the setup code) and why it stopped still show |
 
 It stops cleanly on Ctrl+C or `SIGTERM`, finishing requests for up to 5 seconds before the database closes; a feed check that's under way is dropped, and that feed is checked again after the next start.
 
@@ -98,7 +99,7 @@ Over plain HTTP the password crosses the network as it is typed: use HTTPS (see 
 
 ## Docker
 
-An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`4.3`), by major version (`4`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
+An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`4.4`), by major version (`4`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
 
 ```sh
 docker run -d --name courant -p 8843:8843 -v courant:/data ghcr.io/stouthart/courant
@@ -111,7 +112,7 @@ Then read its log for the setup code, `docker logs courant`, and open `http://<t
 - **HTTPS**, which installing the app needs, is a proxy in front or Courant's own: mount a folder with the certificate and the key, readable by user 65532, and name them, as in `-v /path/to/certs:/certs:ro … ghcr.io/stouthart/courant -cert /certs/home.crt -key /certs/home.key` (see [Certificate](#certificate)).
 - **The time zone** is UTC unless you give one: `-e TZ=Europe/Amsterdam`.
 - **Your feeds** from another reader, once, before the first start: `docker run --rm -v courant:/data -v "$PWD":/in:ro ghcr.io/stouthart/courant -import /in/feeds.opml`.
-- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:4` follows the 4.x versions, a full version such as `:4.3` stays where it is. From 3.x the first start is in setup: read the log for the code.
+- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:4` follows the 4.x versions, a full version such as `:4.4` stays where it is. From 3.x the first start is in setup: read the log for the code.
 
 With Docker Compose:
 

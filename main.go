@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"flag"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -20,7 +21,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "4.3"
+const version = "4.4"
 
 func main() {
 	if runCommand(os.Args[1:]) { // courant passwd
@@ -38,6 +39,7 @@ func main() {
 		"`folder` for dated OPML backups of the feed list (default: backups next to the database)")
 	images := flag.String("images", imageLimit,
 		"most the image cache, in images next to the database, may take (`size`, such as 500MB); 0 for none")
+	quiet := flag.Bool("quiet", false, "log nothing once it's running: only the start, and why it stopped")
 	flag.Parse()
 	if (*cert == "") != (*key == "") { // one alone would serve plain HTTP, or fail, without saying why
 		log.Fatal("-cert and -key go together")
@@ -126,6 +128,9 @@ func main() {
 		log.Printf("Courant isn't set up yet. Setup code: %s", w.auth.setup)
 		log.Printf("Open %s://%s%s/setup?token=%s to choose the password.", scheme, host, port, w.auth.setup)
 	}
+	if *quiet {
+		log.SetOutput(io.Discard) // the start above, and a reason to stop below, still show
+	}
 	if *cert != "" { // read again once it's renewed (cert.go)
 		var cs *certs
 		if cs, err = loadCerts(*cert, *key); err == nil {
@@ -135,6 +140,7 @@ func main() {
 	} else {
 		err = srv.ListenAndServe()
 	}
+	log.SetOutput(os.Stderr) // why it couldn't start or stopped, -quiet or not
 	if !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
