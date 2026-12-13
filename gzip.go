@@ -11,7 +11,7 @@ import (
 )
 
 // gzipped compresses text answers for browsers that accept gzip: an article page goes from 56 to 17 kB, the feeds
-// page from 68 to 8. Images, redirects, errors and range requests pass through as they are.
+// page from 68 to 8. Bitmaps, redirects, errors and range requests pass through as they are; an SVG logo is text.
 func gzipped(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Add("Vary", "Accept-Encoding")
@@ -93,7 +93,7 @@ func (g *gzipWriter) close() {
 func compressible(contentType string) bool {
 	mt, _, _ := strings.Cut(contentType, ";")
 	switch strings.TrimSpace(mt) {
-	case "text/html", "text/css", "text/plain", "application/json", "application/manifest+json":
+	case "text/html", "text/css", "text/plain", "application/json", "application/manifest+json", "image/svg+xml":
 		return true
 	}
 	return false

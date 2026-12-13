@@ -1,8 +1,13 @@
-<!-- 4.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 4.5 - December 2026
+
+- **"In this browser":** Settings says where each choice is kept as it is: in this browser, as a cookie, so another browser on the same device keeps its own.
+- **A smaller SVG logo:** an SVG logo goes compressed, as the pages do, and a download of it that's resumed gets the whole logo again rather than a broken one.
 
 ## 4.4 - December 2026
 
