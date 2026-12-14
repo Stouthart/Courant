@@ -381,7 +381,7 @@ func (c *imageCache) download(image string, spool bool) (*fetched, error) {
 		return nil, errNotImage
 	}
 	if !spool {
-		data, err := readBody(body) // a body cut short, against its length, is an error here, as below
+		data, err := readBody(body, maxBody, errTooBig) // a body cut short, against its length, is an error here, as below
 		if err != nil {
 			return nil, cutOff(err)
 		}

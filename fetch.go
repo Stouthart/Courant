@@ -35,6 +35,7 @@ const (
 	unreadWindow = 24 * time.Hour // an unread item counts this long after it was published (moveUnreadWindow)
 	workers      = 8              // feeds checked at once, at most; one at a time per site (pass)
 	maxBody      = 16 << 20
+	maxFeed      = 4 << 20 // of a feed: parsing one can take 70 times its size in memory; an image may be maxBody
 	userAgent    = "Mozilla/5.0 (compatible; Courant/" + version + ")"
 	accept       = "application/rss+xml, application/atom+xml, application/feed+json, " +
 		"application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
@@ -195,12 +196,14 @@ func (e *statusError) Error() string { return "HTTP " + e.status }
 
 var errTooBig = fmt.Errorf("larger than %d MB", maxBody>>20)
 
-// readBody reads at most maxBody bytes, and says so when there's more, rather than parsing a truncated feed and
+var errFeedTooBig = fmt.Errorf("larger than %d MB", maxFeed>>20)
+
+// readBody reads at most limit bytes, and says so (tooBig) when there's more, rather than parsing a truncated feed and
 // calling it "not a feed".
-func readBody(r io.Reader) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(r, maxBody+1))
-	if err == nil && len(body) > maxBody {
-		err = errTooBig
+func readBody(r io.Reader, limit int, tooBig error) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
+	if err == nil && len(body) > limit {
+		err = tooBig
 	}
 	return body, err
 }
@@ -613,7 +616,7 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 		return 0, hint, 0, &statusError{resp.StatusCode, resp.Status}
 	}
 
-	body, err := readBody(resp.Body)
+	body, err := readBody(resp.Body, maxFeed, errFeedTooBig)
 	if err != nil {
 		return 0, hint, 0, err
 	}

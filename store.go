@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -83,6 +84,7 @@ const itemsTable = `
   published    INTEGER NOT NULL,
   read         INTEGER NOT NULL DEFAULT 0,
   favorite_at INTEGER NOT NULL DEFAULT 0, -- unix time it was made a favorite; 0 for not
+  seen         INTEGER NOT NULL DEFAULT 0, -- not 0 while the feed's last body read offers this undated item (addItems)
   UNIQUE (feed_id, guid)
 
 `
@@ -117,6 +119,7 @@ func (f *feed) scan(row interface{ Scan(...any) error }) error {
 type newItem struct {
 	GUID, Title, Link, Summary, Image string
 	Published                         int64
+	Undated                           bool // dated by the check that found it, as it gives no date or a future one
 	Read                              bool
 }
 
@@ -352,6 +355,19 @@ func migrate(db *sql.DB) error {
 	if err := autoincrementItems(db); err != nil {
 		return err
 	}
+	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('items') WHERE name = 'seen'`).
+		Scan(&has); err != nil {
+		return err
+	}
+	if !has {
+		if _, err := db.Exec(`ALTER TABLE items ADD COLUMN seen INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	// addItems' unmarking, which every changed feed's check runs, finds the few marked items without walking the rest.
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS items_seen ON items (feed_id, seen) WHERE seen > 0`); err != nil {
+		return err
+	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS items_favorite ON items (favorite_at)
 		WHERE favorite_at > 0`); err != nil {
 		return err
@@ -382,7 +398,22 @@ func migrate(db *sql.DB) error {
 	if err := addSessions(db); err != nil {
 		return err
 	}
-	return quietClock(db)
+	if err := quietClock(db); err != nil {
+		return err
+	}
+	return readUndated(db)
+}
+
+// readUndated has every feed read whole at its next check, once: an undated item stays while its feed offers it, and
+// only a check that reads the feed marks it so (addItems), which one stored before 5.0 isn't yet. The database's
+// user_version says it is done: 3.
+func readUndated(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v >= 3 {
+		return err
+	}
+	_, err := db.Exec(`UPDATE feeds SET etag = '', modified = '', hash = 0; PRAGMA user_version = 3`)
+	return err
 }
 
 // quietClock starts, once, the clock a quiet feed is judged by (last_new): a feed added before it counts from now,
@@ -766,9 +797,6 @@ func (s *store) saveFeed(f feed, next int64) (string, error) {
 // has already takes the feed's current title and summary, and its image when the feed offers one: a reworded
 // headline, or a better choice of image, reaches the card on screen too.
 func (s *store) addItems(feedID int64, items []newItem) (int, error) {
-	if len(items) == 0 {
-		return 0, nil
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -777,8 +805,8 @@ func (s *store) addItems(feedID int64, items []newItem) (int, error) {
 	// A guid or a link the feed has already adds nothing. That's checked before the insert rather than left to the
 	// conflict, as an insert that conflicts still uses up an id (AUTOINCREMENT): tens of thousands a day, as every
 	// check offers the stored items again. The conflict clause stays, as a safety net.
-	insert, err := tx.Prepare(`INSERT INTO items (feed_id, guid, title, link, summary, image, published, read)
-		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+	insert, err := tx.Prepare(`INSERT INTO items (feed_id, guid, title, link, summary, image, published, read, seen)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
 		WHERE NOT EXISTS (SELECT 1 FROM items WHERE feed_id = ?1 AND (guid = ?2 OR link = ?4))
 		ON CONFLICT DO NOTHING`)
 	if err != nil {
@@ -788,24 +816,43 @@ func (s *store) addItems(feedID int64, items []newItem) (int, error) {
 	// One item gets the update, by its link if one has it, as one link is one article; a guid that names another
 	// item (a feed that reused it) changes nothing there. Found by its guid alone, an item takes the feed's link as
 	// well, so its card opens what its text says: an article that moved, or a guid given to another one.
-	update, err := tx.Prepare(`UPDATE items SET title = ?3, summary = ?4, image = iif(?5 = '', image, ?5), link = ?6
+	// An undated item is marked (seen) while its feed offers it, which prune leaves: gone, it would come back as a new
+	// article, dated by the check that found it again. A body read marks what it offers and unmarks the rest; a feed
+	// that's unchanged, and so not read, still offers what it did. Marking writes only an item whose mark changes.
+	update, err := tx.Prepare(`UPDATE items SET title = ?3, summary = ?4, image = iif(?5 = '', image, ?5), link = ?6,
+		seen = ?7
 		WHERE id = (SELECT id FROM items WHERE feed_id = ?1 AND (guid = ?2 OR link = ?6) ORDER BY link = ?6 DESC LIMIT 1)
-		AND (title <> ?3 OR summary <> ?4 OR ?5 <> '' AND image <> ?5 OR link <> ?6)`)
+		AND (title <> ?3 OR summary <> ?4 OR ?5 <> '' AND image <> ?5 OR link <> ?6 OR ?7 > seen)`)
 	if err != nil {
 		return 0, err
 	}
 	defer update.Close()
-	added := 0
-	for _, it := range items {
-		res, err := insert.Exec(feedID, it.GUID, it.Title, it.Link, it.Summary, it.Image, it.Published, it.Read)
+	added, undated := 0, []string{}
+	for _, it := range items { // one per link (convert)
+		mark := 0
+		if it.Undated {
+			mark = 1
+			undated = append(undated, it.Link)
+		}
+		res, err := insert.Exec(feedID, it.GUID, it.Title, it.Link, it.Summary, it.Image, it.Published, it.Read, mark)
 		if err != nil {
 			return 0, err
 		}
 		if n, _ := res.RowsAffected(); n == 1 {
 			added++
-		} else if _, err := update.Exec(feedID, it.GUID, it.Title, it.Summary, it.Image, it.Link); err != nil {
+			continue
+		}
+		if _, err := update.Exec(feedID, it.GUID, it.Title, it.Summary, it.Image, it.Link, mark); err != nil {
 			return 0, err
 		}
+	}
+	offered, err := json.Marshal(undated)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`UPDATE items SET seen = 0 WHERE feed_id = ?1 AND seen > 0
+		AND link NOT IN (SELECT value FROM json_each(?2))`, feedID, offered); err != nil {
+		return 0, err
 	}
 	if added > 0 { // the quiet clock: a feed that gives articles isn't quiet
 		if _, err := tx.Exec(`UPDATE feeds SET last_new = ? WHERE id = ?`, time.Now().Unix(), feedID); err != nil {
@@ -1166,9 +1213,10 @@ func (s *store) itemImage(id int64) (image string, err error) {
 	return image, err
 }
 
-// prune deletes items published before a unix time, read or not, but not the favorites.
+// prune deletes items published before a unix time, read or not, but not the favorites, nor an undated item its
+// feed still offers.
 func (s *store) prune(before int64) error {
-	_, err := s.db.Exec(`DELETE FROM items WHERE published < ? AND favorite_at = 0`, before)
+	_, err := s.db.Exec(`DELETE FROM items WHERE published < ? AND seen = 0 AND favorite_at = 0`, before)
 	return err
 }
 

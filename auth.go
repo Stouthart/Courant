@@ -294,7 +294,7 @@ func (w *web) guard(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		path := r.URL.Path
+		path := r.URL.EscapedPath() // as the routes are matched: /static%2F… is a folder's address, not a file
 		if path == "/favicon.ico" || strings.HasPrefix(path, "/static/") || path == "/login" || path == "/setup" {
 			next.ServeHTTP(rw, r)
 			return

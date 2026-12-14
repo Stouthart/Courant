@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mmcdole/gofeed"
 )
 
 func newTestStore(t *testing.T) *store {
@@ -1380,7 +1382,7 @@ func TestQuietClock(t *testing.T) {
 	}
 	var low, high, version int64
 	st.db.QueryRow(`SELECT MIN(last_new), MAX(last_new), (SELECT user_version FROM pragma_user_version) FROM feeds`).Scan(&low, &high, &version)
-	if low < start || high > time.Now().Unix() || version != 2 {
+	if low < start || high > time.Now().Unix() || version != 3 {
 		t.Errorf("after the upgrade: last_new %d to %d (started %d), user_version %d", low, high, start, version)
 	}
 	if _, err := st.db.Exec(`UPDATE feeds SET last_new = 5`); err != nil {
@@ -1472,5 +1474,61 @@ func TestQuietFeeds(t *testing.T) {
 	}
 	if tot, _ := st.feedTotals(); tot.Quiet != 0 {
 		t.Errorf("a new article didn't start the clock again: %+v", tot)
+	}
+}
+
+// TestSharedLink checks that items of one feed that share a link are one article, with the text of the first it
+// lists, in most feeds its newest: an episode page's show link, say.
+func TestSharedLink(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	show := "https://example.com/show"
+	fetch := func(titles ...string) {
+		t.Helper()
+		p := &gofeed.Feed{}
+		for _, s := range titles {
+			p.Items = append(p.Items, &gofeed.Item{GUID: s, Title: s, Link: show})
+		}
+		if _, err := st.addItems(fid, convert(p, nil, time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fetch("Episode 3", "Episode 2", "Episode 1")
+	if cards, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10); len(cards) != 1 || cards[0].Title != "Episode 3" {
+		t.Errorf("the first fetch: %+v, want one card, Episode 3", cards)
+	}
+	fetch("Episode 3", "Episode 2", "Episode 1") // the same again changes nothing
+	fetch("Episode 4", "Episode 3", "Episode 2", "Episode 1")
+	if cards, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 10); len(cards) != 1 || cards[0].Title != "Episode 4" {
+		t.Errorf("a new episode: %+v, want one card, Episode 4", cards)
+	}
+}
+
+// TestMigrateSeen opens a database from before undated items were kept while offered: seen is added, 0 for all, with
+// its index, and the next check of each feed reads it whole (readUndated), when it's due.
+func TestMigrateSeen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "courant.db")
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	st.addItems(fid, []newItem{{GUID: "a", Title: "A", Link: "https://example.com/a", Published: 1000, Undated: true}})
+	if _, err := st.db.Exec(`DROP INDEX items_seen; ALTER TABLE items DROP COLUMN seen;
+		UPDATE feeds SET etag = 'e', modified = 'm', hash = 42, next_check = 123; PRAGMA user_version = 2`); err != nil {
+		t.Fatal(err)
+	}
+	st.close()
+	if st, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.close()
+	var seen, index int64
+	if err := st.db.QueryRow(`SELECT seen, (SELECT COUNT(*) FROM sqlite_schema WHERE name = 'items_seen') FROM items`).
+		Scan(&seen, &index); err != nil || seen != 0 || index != 1 {
+		t.Errorf("after the upgrade: seen %d, index %d, %v; want 0 and the index", seen, index, err)
+	}
+	if fd, err := st.getFeed(fid); err != nil || fd.ETag != "" || fd.Modified != "" || fd.Hash != 0 || fd.NextCheck != 123 {
+		t.Errorf("after the upgrade: %+v, %v; want it read whole at its next check, not sooner", fd, err)
 	}
 }

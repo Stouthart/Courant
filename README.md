@@ -1,12 +1,12 @@
-<!-- 4.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 5.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
 A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, one password to sign in with and no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and the article images come through Courant, which fetches each one from its site once ([Image cache](#image-cache)), or, if you choose, straight from the sites.
 
-<p align="center"><img src="docs/screenshot-mac.png" width="800" alt="Courant as a web app on a Mac, in light mode, at Courant › Android: the sidebar with Folders: Favorites, All with 687 and the folders from Android to Tech with their counts and a chevron each, Android chosen in blue with 54; Settings, Courant 4.5, at the sidebar's foot; then the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons; and article cards from XDA, Android Police and SamMobile with their pictures, titles and summaries, three across."></p>
+<p align="center"><img src="docs/screenshot-mac.png" width="800" alt="Courant as a web app on a Mac, in light mode, at Courant › Android: the sidebar with Folders: Favorites, All with 1,161 and the folders from Android to Tech with their counts and a chevron each, Android chosen in blue with 152; Settings, Courant 5.0, at the sidebar's foot; then the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons; and article cards from XDA, Android Authority and 9to5Google with their pictures, titles and summaries, three across."></p>
 
-This is **version 4.5**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 5.0**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
@@ -96,7 +96,7 @@ Over plain HTTP the password crosses the network as it is typed: use HTTPS (see 
 
 ## Docker
 
-An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`4.5`), by major version (`4`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
+An image of Courant for `linux/amd64`, `linux/arm64` and `linux/arm/v7` (a PC or a NAS, a Raspberry Pi on a 64-bit or a 32-bit system) is at `ghcr.io/stouthart/courant`, tagged by version (`5.0`), by major version (`5`) and `latest`. It holds the program alone, runs as a user without rights (65532), and keeps all it writes in the volume `/data`:
 
 ```sh
 docker run -d --name courant -p 8843:8843 -v courant:/data ghcr.io/stouthart/courant
@@ -109,7 +109,7 @@ Then read its log for the setup code, `docker logs courant`, and open `http://<t
 - **HTTPS**, which installing the app needs, is a proxy in front or Courant's own: mount a folder with the certificate and the key, readable by user 65532, and name them, as in `-v /path/to/certs:/certs:ro … ghcr.io/stouthart/courant -cert /certs/home.crt -key /certs/home.key` (see [Certificate](#certificate)).
 - **The time zone** is UTC unless you give one: `-e TZ=Europe/Amsterdam`.
 - **Your feeds** from another reader, once, before the first start: `docker run --rm -v courant:/data -v "$PWD":/in:ro ghcr.io/stouthart/courant -import /in/feeds.opml`.
-- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:4` follows the 4.x versions, a full version such as `:4.5` stays where it is. From 3.x the first start is in setup: read the log for the code.
+- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:5` follows the 5.x versions (`:4` stays at 4.x), a full version such as `:5.0` stays where it is. From 3.x the first start is in setup: read the log for the code.
 
 With Docker Compose:
 
@@ -151,12 +151,12 @@ On Android 17, a browser needs permission to reach the home network: allow **Nea
 - It asks only for what changed (`If-None-Match`, `If-Modified-Since`), of the address that gave it those, skips a body that's the same as last time from the same address, and waits as long as `Retry-After`, `Cache-Control: max-age` or an RSS `<ttl>` asks, up to 6 hours (a day while a feed fails).
 - A failing feed is retried later each time, up to once a day, and shows its error on the **Feeds** page, where its folder counts the failing feeds in red and opens by itself. **Refresh** leaves failing feeds alone, so it doesn't wait for their timeouts. When Courant's own internet is down (three sites or more in a row without any answer), the feeds that failed meanwhile are checked again as soon as a site answers, rather than after their backoff.
 - A feed that answers but gave no new article for **60 days**, twice the 30 days Courant keeps articles, is **quiet**: its row on the **Feeds** page says "No new article for 60 days" in gray, its folder counts the quiet feeds in gray beside the failing ones, and Settings' Feeds card counts them too. It's for you to decide whether to remove it: Courant never does. A failing feed isn't called quiet (it has its error instead), and the window is always twice what Courant keeps, whatever that is. Courant notes the time of each check that added an article, not an article's own date, so a feed that posts old articles late still counts as alive. A feed starts counting when it's added, or when you change its address by hand; renaming or moving it to another folder keeps its clock. The feeds from before this was kept (3.2 and older) start counting at the upgrade, so the first ones show 60 days after it.
-- A feed that moved for good (`301`, `308`) gets its new address saved, in the backup of the feeds too. A feed that comes from another address than before, moved for good or redirected for the moment, is read whole from there, so the links and images it gives relative to its own address lead to the right place.
+- A feed that moved for good (`301`, `308`) gets its new address saved, in the backup of the feeds too. **Add feed** saves the same way: where the feed moved for good, unless that address is over 2,000 bytes, else the address you gave, never one it's sent to for the moment. A feed that comes from another address than before, moved for good or redirected for the moment, is read whole from there, so the links and images it gives relative to its own address lead to the right place.
 - One link is one article per feed: a feed that lists an article twice, or under a new ID (as BBC does), keeps one card, which takes the feed's latest title and summary, and the better image. An article the feed moves to a new link, under the same ID, keeps its card and takes the link.
-- An article counts as unread for 24 hours after it was published; an older one stays unread, but no longer counts. Articles older than 30 days are deleted, unless they're favorites.
+- An article counts as unread for 24 hours after it was published; an older one stays unread, but no longer counts. Articles older than 30 days are deleted, unless they're favorites. An article without a date, or with one still to come, is dated by the check that found it, and stays while its feed still offers it: deleted, it would come back as new. After an upgrade from 4.5 or older, each feed's first check reads it whole, to see what it offers.
 - Images: the article's own picture before the feed's thumbnail, which is used only when nothing else is offered; of the sizes on offer (`srcset`, Media RSS widths), the one closest to 768 px from above; a Blogger image at 800 px. A new article whose feed offers no image gets the share image of its page (`og:image`, else `twitter:image`): that page is read once, when the article arrives, its first 512 kB, where its head names the image.
 - It never fetches from your own network: an address that leads to the router (its own internet address too), your devices or `localhost` is refused, also after a redirect, as is a reserved one or one that carries a home address inside (NAT64, 6to4); and a redirect doesn't hand on the address before it.
-- What a feed sends is kept within bounds, so a broken one can't make every page long: a title of 300 characters at most, a feed's or a folder's name 100 (typed or imported too), a summary 400; a link or an image's address over 2,000 bytes is left out. **Add feed** answers within a minute: when the new feed's first check takes longer, its page says so, and its articles come a moment later.
+- What a feed sends is kept within bounds, so a broken one can't make every page long: a title of 300 characters at most, a feed's or a folder's name 100 (typed or imported too), a summary 400; a link or an image's address over 2,000 bytes is left out. A feed is read up to 4 MB, as parsing one takes many times its size in memory, and a check takes its first 1,000 articles; **Add feed** still finds the feed a larger web page names. Items that share one link are one article, with the text of the first the feed lists (its newest, in most feeds), and count once toward the 1,000. **Add feed** answers within a minute: when the new feed's first check takes longer, its page says so, and its articles come a moment later.
 
 ## Image cache
 

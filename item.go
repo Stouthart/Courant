@@ -27,6 +27,7 @@ const (
 	maxAddr    = 2000 // bytes of a link, a feed's or an image's address: what browsers and servers take anyway
 	maxGUID    = 500  // bytes of an item's id as stored
 	maxError   = 300  // characters of a failed check's reason, which the Feeds page shows
+	maxItems   = 1000 // of one check: no real feed offers more within keepFor, and each is a write
 	wantWidth  = 768  // image width to aim for: a card is up to about 380 px wide, so this covers a 2x screen
 )
 
@@ -39,27 +40,28 @@ func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 		base, _ = url.Parse(site)
 	}
 	horizon := now.Add(-keepFor)
-	items := make([]newItem, 0, len(p.Items))
+	items := make([]newItem, 0, min(len(p.Items), maxItems))
+	links := make(map[string]bool, cap(items))
 	for _, it := range p.Items {
+		if len(items) == maxItems {
+			break
+		}
 		link := resolve(base, it.Link)
 		if link == "" && len(it.Links) > 0 {
 			link = resolve(base, it.Links[0])
 		}
-		if link == "" {
-			continue // a card needs somewhere to go
+		if link == "" || links[link] {
+			continue // a card needs somewhere to go; one link is one article, the first item with it gives its text
 		}
-		pub := now
-		if t := it.PublishedParsed; t != nil {
-			pub = *t
-		} else if t := it.UpdatedParsed; t != nil {
-			pub = *t
-		}
-		if pub.After(now) {
-			pub = now // some feeds date their items in the future
+		pub := cmp.Or(it.PublishedParsed, it.UpdatedParsed)
+		undated := pub == nil || pub.After(now) // some feeds date their items in the future
+		if undated {
+			pub = &now
 		}
 		if pub.Before(horizon) {
 			continue
 		}
+		links[link] = true
 		page, _ := url.Parse(link)
 		summary := plain(it.Description)
 		if summary == "" { // a description can be just an image; only then the whole article
@@ -72,6 +74,7 @@ func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 			Summary:   clip(summary, maxSummary),
 			Image:     resolve(page, image(it)),
 			Published: pub.Unix(),
+			Undated:   undated,
 		})
 	}
 	return items

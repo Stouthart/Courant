@@ -1,8 +1,20 @@
-<!-- 4.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 5.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 5.0 - December 2026
+
+- **Quicker pages:** a page takes 8 to 10% less time to make and half the memory, as the compressor and the page's buffer are kept for the next page.
+- **Long addresses refused:** a request whose headers run past 16 KB is refused, where a page that repeats its address in its forms grew with it.
+- **Undated articles stay read:** an article whose feed gives it no date, or one still to come, is dated by the check that found it. It now stays while its feed still offers it, where after 30 days it was deleted and came back as a new, unread article. Each feed's first check after the upgrade reads it whole, to see what it offers.
+- **Add feed keeps your address:** a feed sent elsewhere for the moment, such as to a passing address with a token, is saved under the address you gave, as the checks do; one that moved for good under its new one, unless that's over 2,000 bytes.
+- **One link, the newest text:** items of a feed that share one link, as episodes that all link to their show, are one article with the title and text of the first the feed lists, its newest in most feeds, where it took the oldest's; and they count once toward a check's 1,000 articles.
+- **Feeds and folders:** a new folder typed in Add feed or on a feed's page goes again when the feed doesn't go there (one you follow already, or an address another feed has), and saving a feed removed in another tab goes to Feeds, not to an error. A card older than half a year shows its date with the year.
+- **Bounds on a feed:** a feed is read up to 4 MB, as parsing a larger one could take the router's memory, and a check takes its first 1,000 articles; **Add feed** still finds the feed a larger web page names. An escaped `/static%2F…` address no longer passes the sign-in as a style sheet would (no page showed), and the logo form's way back stays on Courant.
+- **Password managers:** the setup, the sign-in and Change password name the account Courant, in a hidden field, so a password manager keeps and fills the password under that name.
+- **Cards and forms:** a bare address or another long word wraps in a card, where it pushed the text past its edge; placeholders are readable in Safari's light theme; List view's focus ring and the sidebar chevron's show whole; the search page's folder list takes half the bar on a phone, so its names fit; an error note is as large as the other notes; the heart takes a click 3px around it; on an iPhone or iPad the fields are 16px, so Safari no longer zooms in when one gets focus.
 
 ## 4.5 - December 2026
 

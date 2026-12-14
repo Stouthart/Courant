@@ -12,7 +12,7 @@
 
 {{define "login"}}{{template "sign-top" .}}<form class="sign-card" method="post" action="/login">
 <div class="sign-head">{{template "mark" "sign"}}<h1>Courant</h1></div>
-{{template "notes" .}}<input type="hidden" name="next" value="{{.Back}}">
+{{template "notes" .}}<input type="hidden" name="next" value="{{.Back}}"><input type="text" name="username" value="Courant" autocomplete="username" hidden>
 <label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" autofocus required maxlength="1000"></label>
 <button class="pill primary">Sign in</button>
 </form>

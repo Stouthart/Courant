@@ -976,3 +976,45 @@ func TestHeaderCapsule(t *testing.T) {
 		t.Error("the style sheet lacks the capsule")
 	}
 }
+
+// TestGuardEscapedStatic checks that only a style sheet or picture passes signed out as /static/: an address that
+// unescapes to one, as a folder's /static%2Fnews does, asks to sign in.
+func TestGuardEscapedStatic(t *testing.T) {
+	l := withPassword(t)
+	mustFeed(t, l.w.st, mustFolder(t, l.w.st, "Static News"), "https://example.com/feed")
+	for _, p := range []string{"/static%2Fnews", "/static%2F..%2Fstatic-news", "/static%2Fnews/feed-https-example-com-feed"} {
+		if rec := l.do("GET", p, nil, ""); rec.Code != 303 || !strings.HasPrefix(rec.Header().Get("Location"), "/login?") {
+			t.Errorf("%s: %d %q, want 303 to sign in", p, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	if rec := l.do("GET", "/static/style.css", nil, ""); rec.Code != 200 {
+		t.Errorf("the style sheet: %d", rec.Code)
+	}
+}
+
+// TestPasswordFormsName checks that the setup, the sign-in and Change password each name the account, in a hidden
+// field the server doesn't read, so a password manager keeps and fills the password under a name; also that signing
+// in with it there works.
+func TestPasswordFormsName(t *testing.T) {
+	const field = `<input type="text" name="username" value="Courant" autocomplete="username" hidden>`
+	in := func(page, action string) bool {
+		_, form, _ := strings.Cut(page, `action="`+action+`"`)
+		form, _, _ = strings.Cut(form, "</form>")
+		return strings.Contains(form, field)
+	}
+	l := newLockedWeb(t)
+	if !in(l.do("GET", "/setup?token="+l.w.auth.setup, nil, "").Body.String(), "/setup") {
+		t.Error("the setup's form doesn't name the account")
+	}
+	l = withPassword(t)
+	if !in(l.do("GET", "/login", nil, "").Body.String(), "/login") {
+		t.Error("the sign-in doesn't name the account")
+	}
+	rec := l.do("POST", "/login", url.Values{"username": {"Courant"}, "password": {testPassword}, "next": {"/"}}, "10.0.0.9")
+	if rec.Code != 303 || cookieNamed(rec, cookieName) == nil {
+		t.Fatalf("signing in with the name: %d", rec.Code)
+	}
+	if !in(l.do("GET", "/settings", nil, "", cookieNamed(rec, cookieName)).Body.String(), "/settings/password") {
+		t.Error("Change password doesn't name the account")
+	}
+}

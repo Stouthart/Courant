@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/url"
 	"testing"
 	"time"
@@ -165,10 +166,15 @@ func TestConvert(t *testing.T) {
 		{Title: "Too old", Link: "/b", PublishedParsed: &old},
 		{Title: "From the future", Link: "/c", PublishedParsed: &future},
 		{Title: "No link"},
+		{Title: "No date", Link: "/d"},
+		{Title: "At this instant", Link: "/e", PublishedParsed: &now},
 	}}
 	items := convert(p, base, now)
-	if len(items) != 2 {
-		t.Fatalf("got %d items, want 2 (too old and linkless left out): %+v", len(items), items)
+	if len(items) != 4 {
+		t.Fatalf("got %d items, want 4 (too old and linkless left out): %+v", len(items), items)
+	}
+	if items[0].Undated || !items[1].Undated || !items[2].Undated || items[2].Published != now.Unix() || items[3].Undated {
+		t.Errorf("dated by this check, a future one and one without a date only: %+v", items)
 	}
 	a := items[0]
 	if a.Summary != "The body text." || a.Image != "https://example.com/i.jpg" || a.Link != "https://example.com/a" {
@@ -186,5 +192,22 @@ func TestConvert(t *testing.T) {
 	feedURL, _ := url.Parse("http://feeds.harvardbusiness.org/harvardbusiness/")
 	if got := convert(hbr, feedURL, now); len(got) != 1 || got[0].Link != "http://hbr.org/2026/11/a" {
 		t.Errorf("a relative link on HBR's feed: %+v", got)
+	}
+}
+
+// TestConvertMaxItems checks that repeats don't use up the limit, and the first item for a link wins.
+func TestConvertMaxItems(t *testing.T) {
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	p := &gofeed.Feed{Items: []*gofeed.Item{{Title: "First", Link: "/0"}, {Title: "Repeat", Link: "/0"}}}
+	for i := range maxItems + 500 {
+		p.Items = append(p.Items, &gofeed.Item{Title: "T", Link: fmt.Sprintf("/%d", i)})
+	}
+	base, _ := url.Parse("https://example.com/feed")
+	items := convert(p, base, now)
+	if len(items) != maxItems {
+		t.Fatalf("got %d items, want %d", len(items), maxItems)
+	}
+	if want := fmt.Sprintf("https://example.com/%d", maxItems-1); items[0].Title != "First" || items[maxItems-1].Link != want {
+		t.Errorf("first title %q, last link %q; want First, %q", items[0].Title, items[maxItems-1].Link, want)
 	}
 }

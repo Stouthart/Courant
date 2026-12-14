@@ -2,12 +2,10 @@ package main
 
 import (
 	"compress/gzip"
-	"io"
 	"mime"
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // gzipped compresses text answers for browsers that accept gzip: an article page goes from 56 to 17 kB, the feeds
@@ -42,12 +40,10 @@ func acceptsGzip(header string) bool {
 	return false
 }
 
-// gzipPool holds writers at the fastest level: on the router it compresses an article page in 1.9 ms, where the
-// default level takes 5.2 for 1.1 kB less.
-var gzipPool = sync.Pool{New: func() any {
-	gz, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
-	return gz
-}}
+// gzipFree holds writers at the fastest level (on the router it compresses an article page in 1.9 ms, where the
+// default level takes 5.2 for 1.1 kB less), a few, kept: a sync.Pool loses them at nearly every page's garbage
+// collection, and a new one is most of a page's memory.
+var gzipFree = make(chan *gzip.Writer, 4)
 
 // gzipWriter decides at the header whether to compress: only a 200 of a text type.
 type gzipWriter struct {
@@ -63,8 +59,12 @@ func (g *gzipWriter) WriteHeader(code int) {
 		if code == http.StatusOK && h.Get("Content-Encoding") == "" && compressible(h.Get("Content-Type")) {
 			h.Del("Content-Length")
 			h.Set("Content-Encoding", "gzip")
-			g.gz = gzipPool.Get().(*gzip.Writer)
-			g.gz.Reset(g.ResponseWriter)
+			select {
+			case g.gz = <-gzipFree:
+				g.gz.Reset(g.ResponseWriter)
+			default:
+				g.gz, _ = gzip.NewWriterLevel(g.ResponseWriter, gzip.BestSpeed)
+			}
 		}
 	}
 	g.ResponseWriter.WriteHeader(code)
@@ -86,7 +86,10 @@ func (g *gzipWriter) Write(b []byte) (int, error) {
 func (g *gzipWriter) close() {
 	if g.gz != nil {
 		g.gz.Close()
-		gzipPool.Put(g.gz)
+		select {
+		case gzipFree <- g.gz:
+		default:
+		}
 	}
 }
 

@@ -495,3 +495,16 @@ func TestSavedUnflushed(t *testing.T) {
 		t.Errorf("backups %v, %v; log %q", names, err, buf.String())
 	}
 }
+
+// TestLogoBackStaysHere checks that a logo form's way back stays on this site, also where parsing and writing it
+// again would turn /%2F… into //….
+func TestLogoBackStaysHere(t *testing.T) {
+	for _, b := range []string{"/%2Fevil.example/ ", "/%2F ", "//evil.example", "/settings?back=%2Fnews"} {
+		r := httptest.NewRequest(http.MethodPost, "/settings/logo/remove", strings.NewReader(url.Values{"back": {b}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.ParseForm()
+		if got := logoBack(r, "type"); !strings.HasPrefix(got, "/") || strings.HasPrefix(got, "//") {
+			t.Errorf("back %q: %q", b, got)
+		}
+	}
+}

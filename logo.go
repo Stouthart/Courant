@@ -429,7 +429,7 @@ func logoBack(r *http.Request, code string) string {
 		u.RawQuery = q.Encode()
 	}
 	u.Fragment = "logo"
-	return u.String()
+	return localPath(u.String()) // parsed and written again, /%2F… can come out as //…
 }
 
 // uploadLogo takes the logo sent with Settings' form, shows it on this device, and goes back. Its back is in the

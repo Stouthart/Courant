@@ -58,7 +58,7 @@ func (f *fetcher) pageImages(feedID int64, items []newItem) {
 			continue
 		}
 		n++
-		if body, base, err := f.page(ctx, it.Link, pageHead); err == nil {
+		if body, base, _, err := f.page(ctx, it.Link, pageHead); err == nil {
 			it.Image = ogImage(body, base)
 		}
 	}
@@ -97,27 +97,35 @@ func (f *fetcher) findFeed(ctx context.Context, raw string) (found, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return found{}, errors.New("That isn't a web address.")
 	}
-	body, final, err := f.page(ctx, u.String(), maxBody)
+	body, final, keep, err := f.page(ctx, u.String(), maxBody)
 	if err != nil {
 		return found{}, explain(err)
 	}
-	if p, err := gofeed.NewParser().Parse(bytes.NewReader(body)); err == nil {
-		return named(found{URL: final.String(), Title: cmp.Or(plain(p.Title), final.Host), Site: resolve(final, p.Link)})
+	if len(body) <= maxFeed { // a larger one can still be a page that names its feed
+		if p, err := gofeed.NewParser().Parse(bytes.NewReader(body)); err == nil {
+			return named(found{URL: keep, Title: cmp.Or(plain(p.Title), final.Host), Site: resolve(final, p.Link)})
+		}
 	}
 	links := feedLinks(body, final)
 	switch len(links) {
 	case 0:
+		if len(body) > maxFeed {
+			return found{}, fmt.Errorf("That address is %v and names no feed.", errFeedTooBig)
+		}
 		return found{}, errors.New("No feed found at that address.")
 	case 1:
-		body, feedURL, err := f.page(ctx, links[0].URL, maxBody)
+		body, feedURL, keep, err := f.page(ctx, links[0].URL, maxBody)
 		if err != nil {
 			return found{}, fmt.Errorf("The page names a feed, but it doesn't load: %v", err)
+		}
+		if len(body) > maxFeed {
+			return found{}, fmt.Errorf("The page names a feed, but it's %v.", errFeedTooBig)
 		}
 		p, err := gofeed.NewParser().Parse(bytes.NewReader(body))
 		if err != nil {
 			return found{}, errors.New("The page names a feed, but it isn't one.")
 		}
-		return named(found{URL: feedURL.String(), Title: cmp.Or(plain(p.Title), links[0].Title, final.Host),
+		return named(found{URL: keep, Title: cmp.Or(plain(p.Title), links[0].Title, final.Host),
 			Site: cmp.Or(resolve(feedURL, p.Link), resolve(nil, final.String()))})
 	}
 	return found{Choices: links}, nil
@@ -152,29 +160,40 @@ func explain(err error) error {
 	return fmt.Errorf("Couldn't load that address: %v", err)
 }
 
-// page fetches an address as the fetcher does and returns the body and the address it ended at: the whole body, an
-// error past maxBody, or with a lower limit its first limit bytes, the rest unread.
-func (f *fetcher) page(ctx context.Context, addr string, limit int64) ([]byte, *url.URL, error) {
+// page fetches an address as the fetcher does and returns the body, the address it ended at, and the address to keep:
+// that one while every redirect was a 301 or 308, else the one asked for, as the checks keep a feed's (fetch). The
+// whole body, an error past maxBody, or with a lower limit its first limit bytes, the rest unread.
+func (f *fetcher) page(ctx context.Context, addr string, limit int64) ([]byte, *url.URL, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", accept+", text/html;q=0.8")
-	resp, err := (&http.Client{Transport: f.tr, CheckRedirect: redirect}).Do(req)
+	permanent := true
+	resp, err := (&http.Client{Transport: f.tr, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if c := r.Response.StatusCode; c != http.StatusMovedPermanently && c != http.StatusPermanentRedirect {
+			permanent = false
+		}
+		return redirect(r, via)
+	}}).Do(req)
 	if err != nil {
-		return nil, nil, bare(err)
+		return nil, nil, "", bare(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, nil, &statusError{resp.StatusCode, resp.Status}
+		return nil, nil, "", &statusError{resp.StatusCode, resp.Status}
+	}
+	keep := addr
+	if permanent { // unless that's longer than an address may be (maxAddr), as fetch has it
+		keep = cmp.Or(resolve(nil, resp.Request.URL.String()), addr)
 	}
 	if limit < maxBody {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
-		return body, resp.Request.URL, err
+		return body, resp.Request.URL, keep, err
 	}
-	body, err := readBody(resp.Body)
-	return body, resp.Request.URL, err
+	body, err := readBody(resp.Body, maxBody, errTooBig)
+	return body, resp.Request.URL, keep, err
 }
 
 // feedLinks reads <link rel="alternate" type="application/rss+xml" …> and its Atom and JSON kin from a page.

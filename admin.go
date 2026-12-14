@@ -265,6 +265,10 @@ func (w *web) addFeed(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !added {
+		if err := w.st.dropIfEmpty(fid); err != nil { // a new folder the feed didn't go to
+			w.fail(rw, err)
+			return
+		}
 		http.Redirect(rw, r, fmt.Sprintf("/feeds/%d?msg=exists", id), http.StatusSeeOther)
 		return
 	}
@@ -334,7 +338,10 @@ func (w *web) saveFeed(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := w.editPage(r, id)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) { // removed meanwhile, in another tab: as editFeed
+		http.Redirect(rw, r, "/feeds", http.StatusSeeOther)
+		return
+	} else if err != nil {
 		w.fail(rw, err)
 		return
 	}
@@ -369,6 +376,10 @@ func (w *web) saveFeed(rw http.ResponseWriter, r *http.Request) {
 	err = w.st.updateFeed(id, title, addr, fid)
 	m.Unlock()
 	if isUnique(err) {
+		if err := w.st.dropIfEmpty(fid); err != nil { // a new folder the feed didn't go to
+			w.fail(rw, err)
+			return
+		}
 		again("Another feed already has that address.")
 		return
 	} else if err != nil {

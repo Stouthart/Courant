@@ -21,7 +21,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "4.5"
+const version = "5.0"
 
 func main() {
 	if runCommand(os.Args[1:]) { // courant passwd
@@ -104,6 +104,7 @@ func main() {
 		ReadTimeout:       time.Minute, // a request, body included: a slow one can't hold a connection
 		WriteTimeout:      time.Minute, // Refresh waits up to refreshWait for a pass
 		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    16 << 10, // a page repeats its address in a few of its forms: a long one is refused, not grown
 	}
 	shutdown := make(chan error, 1) // the requests still running get up to 5 seconds before the database closes
 	go func() {

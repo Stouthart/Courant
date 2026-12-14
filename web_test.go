@@ -1860,3 +1860,75 @@ func TestSettingsPills(t *testing.T) {
 		t.Errorf("%d rows on Settings, %d named in the sheet; want at least 4, and 6", len(forms), len(named))
 	}
 }
+
+// TestFeedFormsLeaveNoFolder checks that a new folder named in Add feed or a feed's page goes again when the feed
+// doesn't go there: one followed already, or an address another feed has.
+func TestFeedFormsLeaveNoFolder(t *testing.T) {
+	st := newTestStore(t)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		io.WriteString(rw, `<rss version="2.0"><channel><title>F</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	news := mustFolder(t, st, "News")
+	mustFeed(t, st, news, server.URL+"/feed")
+	other := mustFeed(t, st, news, server.URL+"/other")
+	h := newWeb(st, f, &backups{st: st, dir: t.TempDir()}).routes()
+	post := func(path string, form url.Values) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	folders := func() string {
+		var s string
+		st.db.QueryRow(`SELECT group_concat(name, ' ') FROM (SELECT name FROM folders ORDER BY name)`).Scan(&s)
+		return s
+	}
+	if rec := post("/feeds/add", url.Values{"url": {server.URL + "/feed"}, "newfolder": {"Ghost"}}); rec.Code != 303 ||
+		!strings.HasSuffix(rec.Header().Get("Location"), "?msg=exists") || folders() != "News" {
+		t.Errorf("Add feed of one followed: %d %q, folders %q", rec.Code, rec.Header().Get("Location"), folders())
+	}
+	if rec := post(fmt.Sprintf("/feeds/%d", other), url.Values{"title": {"X"}, "url": {server.URL + "/feed"},
+		"newfolder": {"Ghost"}}); rec.Code != 200 || !strings.Contains(rec.Body.String(), "Another feed already has") ||
+		folders() != "News" {
+		t.Errorf("an address another feed has: %d, folders %q", rec.Code, folders())
+	}
+	if rec := post("/feeds/add", url.Values{"url": {server.URL + "/feed"}, "newfolder": {"news"}}); folders() != "News" {
+		t.Errorf("Add feed of one followed, to its own folder: %d, folders %q", rec.Code, folders())
+	}
+}
+
+// TestSaveRemovedFeed checks that saving the page of a feed removed meanwhile, in another tab, goes to Feeds, as
+// opening it does.
+func TestSaveRemovedFeed(t *testing.T) {
+	st := newTestStore(t)
+	id := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	if err := st.removeFeed(id); err != nil {
+		t.Fatal(err)
+	}
+	h := newWeb(st, newFetcher(context.Background(), st), &backups{st: st, dir: t.TempDir()}).routes()
+	r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/feeds/%d", id),
+		strings.NewReader(url.Values{"title": {"X"}, "url": {"https://example.com/feed"}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/feeds" {
+		t.Errorf("%d %q, want 303 /feeds", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// TestAge checks the cards' times: past half a year with the year, as a date that could be next year's.
+func TestAge(t *testing.T) {
+	now := time.Now()
+	for d, want := range map[time.Duration]string{30 * time.Second: "now", 5 * time.Minute: "5m", 3 * time.Hour: "3h",
+		2 * 24 * time.Hour: "2d", 100 * 24 * time.Hour: now.Add(-100 * 24 * time.Hour).Format("Jan 2"),
+		400 * 24 * time.Hour: now.Add(-400 * 24 * time.Hour).Format("Jan 2, 2006")} {
+		if got := age(now.Add(-d).Unix()); got != want {
+			t.Errorf("%v ago: %q, want %q", d, got, want)
+		}
+	}
+}

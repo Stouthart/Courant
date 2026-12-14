@@ -80,7 +80,7 @@
 </div>
 {{with .Sec.Note}}<p class="note" role="status">{{.}}</p>
 {{end}}{{with .Sec.Err}}<p class="err" role="alert">{{.}}</p>
-{{end}}<form class="pwform" method="post" action="/settings/password"><input type="hidden" name="back" value="{{.Here}}">
+{{end}}<form class="pwform" method="post" action="/settings/password"><input type="hidden" name="back" value="{{.Here}}"><input type="text" name="username" value="Courant" autocomplete="username" hidden>
 <label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required maxlength="1000"></label>
 <label class="field"><span>New password</span><input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="1000" required></label>
 <label class="field"><span>New password again</span><input type="password" name="again" autocomplete="new-password" minlength="12" maxlength="1000" required></label>

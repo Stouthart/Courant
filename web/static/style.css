@@ -161,18 +161,15 @@ form { margin: 0; }
   font-weight: 500;
 }
 
-/* The folders in one card, under hairlines, a row each: its glyph on a 28px square, its name, its unread count at
-   the end. The open one has its name in the accent and its square on the accent's wash. */
+/* The folders in one card, on the sidebar's ground with an edge, under hairlines, a row each: its glyph on a 28px
+   square, its name, its unread count at the end. The open one has its name in the accent and its square on the
+   accent's wash. */
 .list {
   display: grid;
   overflow: hidden;
-  background: var(--card);
-  border: 1px solid transparent; /* no edge: its ground sets it apart; the 1px kept, so nothing moves */
+  border: 1px solid var(--divider);
   border-radius: 12px;
 }
-
-/* In the sidebar, whose ground the folders' card shares, it keeps its edge. */
-.side .list { border-color: var(--divider); }
 
 .list a {
   display: grid;
@@ -182,10 +179,12 @@ form { margin: 0; }
   padding: 8px 16px 8px 8px;
 }
 
-.list a + a, .list > a + .node, .list > .node + a, .list > .node + .node { border-top: 1px solid var(--divider); }
+.list > a + a, .list > a + .node, .list > .node + a, .list > .node + .node { border-top: 1px solid var(--divider); }
 
-/* Inside what clips them (the sidebar's folders, a folder on the Feeds page, the tabs' row), focus rings go inside. */
-.list a:focus-visible, .fold:focus-visible, .group > summary:focus-visible, .chip:focus-visible {
+/* Inside what clips them (the sidebar's folders, a folder on the Feeds page, the tabs' row) or covers them (List
+   view's next row), focus rings go inside. */
+.list a:focus-visible, .fold:focus-visible, .group > summary:focus-visible, .chip:focus-visible,
+.rows .card:has(.open:focus-visible) {
   outline-offset: -2px;
 }
 
@@ -258,6 +257,8 @@ form { margin: 0; }
 
 .fold:checked::before { rotate: 180deg; }
 
+.node > .fold:focus-visible { outline-offset: -3px; } /* its box reaches 1px into the card's edge, which clips */
+
 .node .sub { display: none; }
 
 .fold:checked ~ .sub { display: block; position: relative; margin-top: -7px; padding-bottom: 8px; }
@@ -269,8 +270,6 @@ form { margin: 0; }
   font-size: 14px;
   color: var(--text2);
 }
-
-.list .sub a + a { border-top: 0; }
 
 .side .sub .on .t { color: var(--green); }
 
@@ -381,10 +380,6 @@ h1 .brand, h1 .parent {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-h1 .parent { margin-left: .25em; }
-
-h1 > :first-child { margin-left: 0; } /* a feed's folder, where it leads the trail */
 
 h1 .sep { flex: none; }
 
@@ -513,8 +508,8 @@ h1 .parent, input[type="file"]::file-selector-button {
 
 /* The search page's bar, without the sidebar under the header's row in the tabs' place, and 16px taller than they are,
    as its fields need room above them (--chips counts it): the words, a gap as between cards, and the folder dropdown
-   as wide as a card of the row (--of: the cards across, three at least), so it stands over the last card; the words
-   have the rest. Enter searches. */
+   as wide as a card of the row (--of: the cards across, three at least; half on a phone), so it stands over the last
+   card; the words have the rest. Enter searches. */
 .find { --of: max(var(--n), 3); display: flex; gap: var(--gap); }
 
 .find input[type="search"] { flex: 1 1 0; min-width: 0; appearance: none; } /* over the fields' 100% */
@@ -637,7 +632,7 @@ h1 .parent, input[type="file"]::file-selector-button {
   contain: size; /* 16:9 whatever it holds: an image from a site that fails can't make its row taller (Safari) */
 }
 
-.card .text { grid-row: 2; padding: 12px 16px 16px; }
+.card .text { grid-row: 2; padding: 12px 16px 16px; overflow-wrap: anywhere; } /* a bare address can't widen it */
 
 .card h2 {
   margin: 0 0 6px;
@@ -690,6 +685,9 @@ h1 .parent, input[type="file"]::file-selector-button {
 }
 
 .card .fav.on { color: var(--green); }
+
+/* Its 18px drawn, 24px to hit: a near miss would open the article. */
+.card .fav::after { content: ""; position: absolute; inset: -3px; }
 
 .card .fav.on::before, .card .swipe.on::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/%3E%3C/svg%3E");
@@ -909,7 +907,7 @@ h1 .parent, input[type="file"]::file-selector-button {
 /* Settings' list of keys: the keys in a column of their own, what they do beside them. */
 .keys { display: grid; grid-template-columns: 8em 1fr; gap: 4px var(--gap); margin: 0; }
 
-.keys dt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.keys dt { white-space: nowrap; }
 
 .keys dd { margin: 0; color: var(--text2); }
 
@@ -929,6 +927,14 @@ input[type="text"], input[type="search"], input[type="password"], select {
   background: var(--panel);
   color: var(--text);
   font: inherit;
+}
+
+input::placeholder { color: var(--text2); } /* Safari's own gray is 2:1 on the panel's, and it's their only label */
+
+/* iOS zooms in on a field under 16px as it gets focus, and stays zoomed: there, and only there (its own property),
+   they're 16px. */
+@supports (-webkit-touch-callout: none) {
+  input[type="text"], input[type="search"], input[type="password"], select { font-size: 16px; }
 }
 
 input[type="text"]:focus, input[type="search"]:focus, input[type="password"]:focus, select:focus {
@@ -1037,7 +1043,7 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 .group > summary::-webkit-details-marker { display: none; }
 
 /* A folder's name: as large as every card's title; a long one wraps. */
-.gname { min-width: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 500; }
+.gname { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 
 .group > summary .meta { flex: 1; }
 
@@ -1072,7 +1078,7 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
   color: var(--green);
 }
 
-.note.err { color: var(--warning); }
+.note.err { color: var(--warning); font-size: inherit; } /* as large as the note it takes the place of */
 
 /* What an action said, a confirmation or what went wrong, goes by itself --note-time after its page came: faded, then
    out of the way. No script: the animation does it and holds its end. What stays: a result in its card (an import's, a
@@ -1115,7 +1121,7 @@ body:has(.sign) { padding-bottom: 0; }
 .sign-head .mark { width: 40px; height: 40px; border-radius: 10px; }
 
 /* The name in green, as the sidebar has it. */
-.sign-head h1 { flex: none; color: var(--green); font-weight: 500; }
+.sign-head h1 { flex: none; color: var(--green); }
 
 /* The card is the note's own: its text alone, as in a Settings card. */
 .sign-card .note { padding: 0; border: 0; background: none; }
@@ -1184,4 +1190,5 @@ body:has(.sign) { padding-bottom: 0; }
   h1 .title { margin-left: 0; } /* the trail is the page's own name alone, after the app's icon */
   .section > .head:has(+ .wide):not(:has(~ .inline > form)) { margin-bottom: 0; }
   .pair { grid-template-columns: 1fr; }
+  .find { --of: 2; } /* over one card, a third would cut the folders' names: half */
 }

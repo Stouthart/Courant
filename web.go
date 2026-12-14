@@ -1020,8 +1020,20 @@ func (w *web) renderStatus(rw http.ResponseWriter, r *http.Request, name string,
 			p.Logo = "/logo?v=" + s.V
 		}
 	}
-	var buf bytes.Buffer
-	if err := w.tpl.ExecuteTemplate(&buf, name, p); err != nil {
+	var buf *bytes.Buffer
+	select {
+	case buf = <-pageBufs:
+		buf.Reset()
+	default:
+		buf = new(bytes.Buffer)
+	}
+	defer func() {
+		select {
+		case pageBufs <- buf:
+		default:
+		}
+	}()
+	if err := w.tpl.ExecuteTemplate(buf, name, p); err != nil {
 		w.fail(rw, err)
 		return
 	}
@@ -1033,12 +1045,15 @@ func (w *web) renderStatus(rw http.ResponseWriter, r *http.Request, name string,
 	rw.Write(buf.Bytes())
 }
 
+// pageBufs keeps a few pages' buffers, grown to a page's size, for the next pages.
+var pageBufs = make(chan *bytes.Buffer, 4)
+
 func (w *web) fail(rw http.ResponseWriter, err error) {
 	log.Print(err)
 	http.Error(rw, "Something went wrong; the log has the details.", http.StatusInternalServerError)
 }
 
-// age is how long ago a unix time was, as on the cards: now, 5m, 3h, 2d, then a date.
+// age is how long ago a unix time was, as on the cards: now, 5m, 3h, 2d, then a date, with its year past half a year.
 func age(unix int64) string {
 	d := time.Since(time.Unix(unix, 0))
 	switch {
@@ -1050,8 +1065,10 @@ func age(unix int64) string {
 		return fmt.Sprintf("%dh", d/time.Hour)
 	case d < 7*24*time.Hour:
 		return fmt.Sprintf("%dd", d/(24*time.Hour))
+	case d < 183*24*time.Hour:
+		return time.Unix(unix, 0).Format("Jan 2")
 	}
-	return time.Unix(unix, 0).Format("Jan 2")
+	return time.Unix(unix, 0).Format("Jan 2, 2006") // a favorite, kept past keepFor: a date that could be next year's
 }
 
 // ago is age as a phrase: just now, 5m ago, a date.

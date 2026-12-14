@@ -635,7 +635,7 @@ func TestPageRedirectReferer(t *testing.T) {
 	defer server.Close()
 	f := newFetcher(context.Background(), newTestStore(t))
 	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
-	if _, final, err := f.page(t.Context(), server.URL+"/old?key=secret", maxBody); err != nil || final.Path != "/feed" {
+	if _, final, _, err := f.page(t.Context(), server.URL+"/old?key=secret", maxBody); err != nil || final.Path != "/feed" {
 		t.Fatalf("page: %v, ended at %v", err, final)
 	}
 	if r, ok := referer.Load().(string); !ok || r != "" {
@@ -910,7 +910,7 @@ func TestPageHead(t *testing.T) {
 	f := newFetcher(context.Background(), st)
 	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
 	defer f.tr.CloseIdleConnections()
-	body, base, err := f.page(t.Context(), server.URL+"/article", pageHead)
+	body, base, _, err := f.page(t.Context(), server.URL+"/article", pageHead)
 	if err != nil || len(body) != pageHead {
 		t.Fatalf("read %d bytes, %v; want the first %d", len(body), err, pageHead)
 	}
@@ -985,5 +985,152 @@ func TestCheckBounds(t *testing.T) {
 	}
 	if n := utf8.RuneCountInString(clip(strings.Repeat("x", 2*maxError), maxError)); n != maxError {
 		t.Errorf("a failure's reason of %d characters", n)
+	}
+}
+
+// TestUndatedStay checks that an article without a date, dated by the check that found it, stays while its feed
+// offers it, also a feed unchanged past keepFor: pruned, it would come back as a new article. Once the feed no longer
+// offers it, it goes as any other.
+func TestUndatedStay(t *testing.T) {
+	st := newTestStore(t)
+	var items atomic.Value
+	items.Store(`<item><title>A</title><link>/a</link></item>
+		<item><title>B</title><link>/b</link></item>`)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(rw, `<rss version="2.0"><channel><title>F</title>%s</channel></rss>`, items.Load())
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext // the test server is on loopback, which publicOnly refuses
+	defer f.tr.CloseIdleConnections()
+	id := mustFeed(t, st, mustFolder(t, st, "News"), server.URL+"/feed")
+	check := func() {
+		t.Helper()
+		if err := f.checkNow(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := func() { // keepFor passes, and the hourly prune runs
+		t.Helper()
+		if _, err := st.db.Exec(`UPDATE items SET published = published - ?`, int64(keepFor/time.Second)+1); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.prune(time.Now().Add(-keepFor).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored := func() string { // A to Z, an unread one starred
+		var s string
+		st.db.QueryRow(`SELECT coalesce(group_concat(t, ' '), '') FROM
+			(SELECT title || iif(read, '', '*') AS t FROM items ORDER BY title)`).Scan(&s)
+		return s
+	}
+	check()
+	if _, err := st.db.Exec(`UPDATE items SET read = 1`); err != nil {
+		t.Fatal(err)
+	}
+	later()
+	check() // the same bytes: not read again
+	if got := stored(); got != "A B" {
+		t.Errorf("past keepFor, the feed unchanged: %q, want A B, read", got)
+	}
+	// as an upgrade from 4.5 leaves them: not marked, and the feed read whole once (readUndated)
+	if _, err := st.db.Exec(`UPDATE items SET seen = 0; PRAGMA user_version = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if err := readUndated(st.db); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	later()
+	if got := stored(); got != "A B" {
+		t.Errorf("after an upgrade: %q, want A B", got)
+	}
+	items.Store(`<item><title>B</title><link>/b</link></item>
+		<item><title>C</title><link>/c</link></item>`)
+	check()
+	check() // unchanged since: what it no longer offers stays unmarked
+	if err := st.prune(time.Now().Add(-keepFor).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(); got != "B C*" {
+		t.Errorf("A no longer offered, C new: %q, want B C*", got)
+	}
+	items.Store("")
+	check()
+	later()
+	if got := stored(); got != "" {
+		t.Errorf("the feed offers nothing: %q, want nothing past keepFor", got)
+	}
+}
+
+// TestFeedTooBig checks that a feed past maxFeed isn't parsed, which takes many times its size in memory: neither
+// at a check nor when it's added.
+func TestFeedTooBig(t *testing.T) {
+	st := newTestStore(t)
+	big := `<rss version="2.0"><channel><title>F</title><!--` + strings.Repeat("x", maxFeed) + `--></channel></rss>`
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/page":
+			io.WriteString(rw, `<html><head><link rel="alternate" type="application/rss+xml" href="/feed"></head></html>`)
+		case "/huge": // past maxBody: a check stops reading at maxFeed
+			io.WriteString(rw, big+strings.Repeat(" ", maxBody))
+		default:
+			io.WriteString(rw, big)
+		}
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	defer f.tr.CloseIdleConnections()
+	folder := mustFolder(t, st, "News")
+	for _, p := range []string{"/feed", "/huge"} {
+		id := mustFeed(t, st, folder, server.URL+p)
+		if err := f.checkNow(id); err != nil {
+			t.Fatal(err)
+		}
+		if fd, err := st.getFeed(id); err != nil || fd.LastError != errFeedTooBig.Error() {
+			t.Errorf("the check of %s: %q, %v; want %q", p, fd.LastError, err, errFeedTooBig)
+		}
+	}
+	for _, p := range []string{"/feed", "/page"} {
+		if _, err := f.findFeed(t.Context(), server.URL+p); err == nil || !strings.Contains(err.Error(), "larger than 4 MB") {
+			t.Errorf("Add feed of %s: %v", p, err)
+		}
+	}
+}
+
+// TestFindFeedRedirect checks that Add feed keeps the address a feed moved to for good (301, 308), and the one it was
+// given when a redirect was for now: as a check does, which would otherwise keep a CDN's passing address.
+func TestFindFeedRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/now":
+			http.Redirect(rw, r, "/cdn/feed.xml?token=abc", http.StatusFound)
+		case "/moved":
+			http.Redirect(rw, r, "/feed.xml", http.StatusMovedPermanently)
+		case "/both":
+			http.Redirect(rw, r, "/now", http.StatusPermanentRedirect)
+		case "/long": // moved for good to an address longer than maxAddr: the one asked is kept
+			http.Redirect(rw, r, "/feed.xml?key="+strings.Repeat("x", maxAddr), http.StatusMovedPermanently)
+		case "/page":
+			io.WriteString(rw, `<html><head><link rel="alternate" type="application/rss+xml" href="/now"></head></html>`)
+		case "/big-page": // larger than a feed may be, and so not one, but it names one
+			io.WriteString(rw, `<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml"></head><body>`+
+				strings.Repeat("x", maxFeed)+`</body></html>`)
+		default:
+			io.WriteString(rw, `<rss version="2.0"><channel><title>F</title></channel></rss>`)
+		}
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), newTestStore(t))
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	defer f.tr.CloseIdleConnections()
+	for asked, want := range map[string]string{
+		"/now": "/now", "/moved": "/feed.xml", "/both": "/both", "/long": "/long", "/page": "/now", "/big-page": "/feed.xml",
+	} {
+		if fnd, err := f.findFeed(t.Context(), server.URL+asked); err != nil || fnd.URL != server.URL+want {
+			t.Errorf("%s: %q, %v; want %s", asked, fnd.URL, err, want)
+		}
 	}
 }
