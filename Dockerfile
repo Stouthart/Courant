@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
  && mkdir /out/data
 
 # Nothing but the program, the certificates it needs for HTTPS feeds, and an empty data folder for the user it runs
-# as: the time zones are in the program.
+# as, and for that user alone: COPY makes the folder anew, so --chmod gives its mode. The time zones are in the program.
 FROM scratch
 ARG VERSION=dev
 ARG REVISION=
@@ -26,7 +26,7 @@ LABEL org.opencontainers.image.title="Courant" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.created="$CREATED"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build --chown=65532:65532 /out/data /data
+COPY --from=build --chown=65532:65532 --chmod=700 /out/data /data
 COPY --from=build /out/courant /courant
 USER 65532:65532
 # The program's own default, courant.db, is then /data/courant.db, and its backups, images and logo are next to it.

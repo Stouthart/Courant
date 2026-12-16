@@ -1,12 +1,12 @@
-<!-- 5.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 5.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
 A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a SQLite file and serves them as a web app you can install on a phone, tablet or Mac. Articles show as cards with their image, newest first, in your folders. It's built to run on a small always-on box such as a home router, for one person, on the home network and over a VPN. No JavaScript at all, one password to sign in with and no account, no tracking, and no cloud service in between: the only requests going out are to the feeds you follow, and the article images come through Courant, which fetches each one from its site once ([Image cache](#image-cache)), or, if you choose, straight from the sites.
 
-<p align="center"><img src="docs/screenshot-mac.png" width="800" alt="Courant as a web app on a Mac, in light mode, at Courant › Android: the sidebar with Folders: Favorites, All with 1,161 and the folders from Android to Tech with their counts and a chevron each, Android chosen in blue with 152; Settings, Courant 5.0, at the sidebar's foot; then the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons; and article cards from XDA, Android Authority and 9to5Google with their pictures, titles and summaries, three across."></p>
+<p align="center"><img src="docs/screenshot-mac.png" width="800" alt="Courant as a web app on a Mac, in light mode, at Courant › Android: the sidebar with Folders: Favorites, All with 1,230 and the folders from Android to Tech with their counts and a chevron each, Android chosen in blue with 163; Settings, Courant 5.1, at the sidebar's foot; then the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons; and article cards from Android Central, Android Headlines, SamMobile and Android Authority with their pictures, titles and summaries, three across."></p>
 
-This is **version 5.0**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 5.1**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
@@ -105,18 +105,18 @@ docker run -d --name courant -p 8843:8843 -v courant:/data ghcr.io/stouthart/cou
 Then read its log for the setup code, `docker logs courant`, and open `http://<the machine>:8843`: it asks for the code and the password you choose (see [Signing in](#signing-in)). It is meant for your home network or a VPN, so publish the port there only: `-p 127.0.0.1:8843:8843` keeps it to the machine itself, for a proxy in front.
 
 - **The options** of [Running](#running) go after the image's name, as in `docker run … ghcr.io/stouthart/courant -images 500MB`. The port inside stays 8843: to change it, change the first number of `-p`.
-- **The data** is the database with its backups, the image cache, the logo and the password's hash, all in `/data`, and all readable by user 65532 alone: Courant makes its database and the files beside it so, and tightens the ones an older version left open. That is best effort: on a drive without modes, or files that aren't its own to change, the log says so at the start and Courant goes on, with the folder's own mode as the only protection. A volume Docker makes has the right owner; a folder of your own needs `chown 65532:65532` first.
+- **The data** is the database with its backups, the image cache, the logo and the password's hash, all in `/data`, and all readable by user 65532 alone: Courant makes its database and the files beside it so, and tightens the ones an older version left open. That is best effort: on a drive without modes, or files that aren't its own to change, the log says so at the start and Courant goes on, with the folder's own mode as the only protection. A volume Docker makes has the right owner and is for that user alone; a folder of your own needs `chown 65532:65532` first.
 - **HTTPS**, which installing the app needs, is a proxy in front or Courant's own: mount a folder with the certificate and the key, readable by user 65532, and name them, as in `-v /path/to/certs:/certs:ro … ghcr.io/stouthart/courant -cert /certs/home.crt -key /certs/home.key` (see [Certificate](#certificate)).
 - **The time zone** is UTC unless you give one: `-e TZ=Europe/Amsterdam`.
 - **Your feeds** from another reader, once, before the first start: `docker run --rm -v courant:/data -v "$PWD":/in:ro ghcr.io/stouthart/courant -import /in/feeds.opml`.
-- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:5` follows the 5.x versions (`:4` stays at 4.x), a full version such as `:5.0` stays where it is. From 3.x the first start is in setup: read the log for the code.
+- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:5` follows the 5.x versions (`:4` stays at 4.x), a full version such as `:5.1` stays where it is. From 3.x the first start is in setup: read the log for the code.
 
 With Docker Compose:
 
 ```yaml
 services:
   courant:
-    image: ghcr.io/stouthart/courant:4
+    image: ghcr.io/stouthart/courant:5
     restart: unless-stopped
     ports:
       - "8843:8843"
@@ -128,7 +128,7 @@ volumes:
   courant:
 ```
 
-`docker build -t courant .` in this repository builds the same image from the source. A workflow builds the published ones on every version tag, and starts the image once before it publishes: it must answer, be closed until set up, take the setup code from its log, sign out and sign back in with the password, run as that user, finish a successful feed check over HTTPS and write its database to the volume.
+`docker build -t courant .` in this repository builds the same image from the source, with BuildKit (buildx), which Docker on OpenWrt lacks: there, pull the image. A workflow builds the published ones on every version tag, and starts the image once before it publishes: it must answer, be closed until set up, take the setup code from its log, sign out and sign back in with the password, say its version, run as that user, finish a successful feed check over HTTPS, keep its database and the password's hash in the volume, readable by that user alone, stop cleanly within seconds, and let the same password in from a new container on that volume.
 
 ## Installing it on your devices
 

@@ -1,6 +1,6 @@
 # The container image: built on a version tag (4.0, 4.1, ...) and pushed to ghcr.io/<owner>/courant as 4.0, 4 and
 # latest, for linux/amd64, linux/arm64 and linux/arm/v7. Run by hand it builds only, or with the box ticked pushes the
-# tag "test". Only Docker on the runner is used: no third-party action, so nothing here to pin or to trust.
+# tag "test". Only the runner's own git and Docker are used: no third-party action, so nothing here to pin or to trust.
 
 name: Image
 
@@ -22,22 +22,33 @@ jobs:
   image:
     runs-on: ubuntu-24.04
     env:
-      GH_TOKEN: ${{ github.token }}
       PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
     steps:
       - name: Source
-        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init -q src
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          GIT_AUTH_HEADER="Authorization: basic $auth" \
+            git -C src --config-env=http.https://github.com/.extraHeader=GIT_AUTH_HEADER \
+              fetch --no-tags --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git -C src checkout -q --detach FETCH_HEAD
 
       - name: Builder
         run: docker buildx create --name courant --driver docker-container --use
 
       # The image for this runner's platform is started once before anything is pushed: it answers, is closed until it
-      # is set up, takes the setup code from its log and a password, then lets that session in and no one else, runs as
-      # the user it should, reads a feed over HTTPS (the certificates are in it), and writes the database to its volume.
+      # is set up, takes the setup code from its log and a password, then lets that session in and no one else, says its
+      # version, runs as the user it should, reads a feed over HTTPS (the certificates are in it), keeps its database and
+      # the password's hash in its volume, readable by that user alone, stops cleanly on SIGTERM, and a new container on
+      # the same volume lets the same password in.
       - name: Smoke test
         working-directory: src
         run: |
           set -eu
+          version="$(sed -n 's/^const version = "\(.*\)"$/\1/p' main.go)"
           docker buildx build --platform linux/amd64 --load -t courant:smoke .
           docker volume create courant-smoke >/dev/null
           docker run -d --name courant-smoke -p 8843:8843 -v courant-smoke:/data courant:smoke -delay 1s
@@ -68,6 +79,7 @@ jobs:
             --data-urlencode 'password=smoke test password' http://127.0.0.1:8843/login)"
           [ "$code" = 303 ] || { echo "signing in gave $code, not 303" >&2; exit 1; }
           [ "$(curl -s -o /dev/null -b /tmp/smoke.jar -w '%{http_code}' http://127.0.0.1:8843/)" = 200 ] || { echo "the login session is not let in" >&2; exit 1; }
+          curl -fsS -b /tmp/smoke.jar http://127.0.0.1:8843/ | grep -qF "Courant $version" || { echo "the page doesn't say Courant $version" >&2; exit 1; }
           code="$(curl -s -o /dev/null -b /tmp/smoke.jar -w '%{http_code}' -X POST -H 'Sec-Fetch-Site: same-origin' \
             --data-urlencode "url=https://github.com/${GITHUB_REPOSITORY}/commits/main.atom" http://127.0.0.1:8843/feeds/add)"
           [ "$code" = 303 ] || { docker logs courant-smoke; echo "adding a feed gave $code, not 303" >&2; exit 1; }
@@ -88,10 +100,40 @@ jobs:
           fi
           docker cp courant-smoke:/data/courant.db /tmp/smoke.db
           [ -s /tmp/smoke.db ] || { echo "no database on the volume" >&2; exit 1; }
-          echo "smoke test passed: closed until set up, signed in, the feed read over HTTPS, database $(wc -c < /tmp/smoke.db) bytes on the volume"
+          # Each file in the volume, its mode and owner: the folder, the database and the password's hash for user 65532
+          # alone.
+          docker cp courant-smoke:/data - | tar -tvf - > /tmp/smoke.list
+          grep -Eq '^drwx------ 65532/65532 .* data/$' /tmp/smoke.list || { cat /tmp/smoke.list; echo "the data folder isn't for user 65532 alone" >&2; exit 1; }
+          for f in courant.db password; do
+            grep -Eq "^-rw------- 65532/65532 .* data/$f\$" /tmp/smoke.list || { cat /tmp/smoke.list; echo "no $f for user 65532 alone" >&2; exit 1; }
+          done
+          # SIGTERM, then 5 seconds at most for requests: Docker's own 10 would end it with SIGKILL, exit code 137.
+          start="$(date +%s)"
+          docker stop courant-smoke >/dev/null
+          took=$(($(date +%s) - start))
+          code="$(docker inspect -f '{{.State.ExitCode}}' courant-smoke)"
+          [ "$code" = 0 ] && [ "$took" -le 6 ] || { docker logs courant-smoke; echo "stopped in ${took}s with $code" >&2; exit 1; }
+          docker rm courant-smoke >/dev/null
+          # A new container on the same volume is set up already: it asks for the password, and takes the same one.
+          docker run -d --name courant-smoke -p 8843:8843 -v courant-smoke:/data courant:smoke -delay 1s
+          up=""
+          for _ in $(seq 1 30); do
+            if curl -fs -o /dev/null http://127.0.0.1:8843/; then up=yes; break; fi
+            sleep 1
+          done
+          [ -n "$up" ] || { docker logs courant-smoke; echo "the new container doesn't answer" >&2; exit 1; }
+          closed="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8843/)"
+          [ "$closed" = "303 http://127.0.0.1:8843/login?next=%2F" ] || { docker logs courant-smoke; echo "the new container isn't set up: $closed" >&2; exit 1; }
+          code="$(curl -s -o /dev/null -c /tmp/smoke.again -w '%{http_code}' -H 'Sec-Fetch-Site: same-origin' \
+            --data-urlencode 'password=smoke test password' http://127.0.0.1:8843/login)"
+          [ "$code" = 303 ] || { echo "signing in to the new container gave $code, not 303" >&2; exit 1; }
+          [ "$(curl -s -o /dev/null -b /tmp/smoke.again -w '%{http_code}' http://127.0.0.1:8843/)" = 200 ] || { echo "the new container doesn't let the password in" >&2; exit 1; }
+          echo "smoke test passed: closed until set up, signed in, Courant $version, the feed read over HTTPS, database $(wc -c < /tmp/smoke.db) bytes on the volume for user 65532 alone, stopped in ${took}s, the same password in a new container"
 
       - name: Log in
         if: github.event_name == 'push' || inputs.push
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
       - name: Build

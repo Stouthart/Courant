@@ -1,8 +1,12 @@
-<!-- 5.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 5.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 5.1 - December 2026
+
+- **Container image:** a new volume's data folder is for Courant's user alone, as the files in it are. The image is built from exactly the tagged version, with nothing from the build machine but the program's sources, and before it's published it must stop cleanly and let the same password in from a new container on its volume.
 
 ## 5.0 - December 2026
 

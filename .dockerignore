@@ -1,14 +1,9 @@
-.git
-.github
-.gitignore
-build.nosync
-data.nosync
-docs
-Icon
-*.md
+# Send only build inputs, not local settings, certificates, databases or backups.
+**
+!go.mod
+!go.sum
+!*.go
 *_test.go
-*.db
-*.db-*
-**/password
-**/.courant-write-*.tmp
-.DS_Store
+!default.pgo
+!web/
+!web/**

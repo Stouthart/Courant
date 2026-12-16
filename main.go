@@ -21,7 +21,7 @@ import (
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "5.0"
+const version = "5.1"
 
 func main() {
 	if runCommand(os.Args[1:]) { // courant passwd
