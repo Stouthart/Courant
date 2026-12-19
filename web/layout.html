@@ -69,7 +69,7 @@
    So two parts at most; a phone has the page's own name alone, after the app's icon (home). Keyboard: each key sits on
    the link or button already there for it (accesskey: ⌃⌥ and the key on a Mac, Alt on Windows), A for All on the
    app's icon; the tooltips that are there name theirs. */}}
-{{define "trail"}}{{if not .Parent}}<a class="brand phone wide" href="/">Courant</a><span class="sep phone wide">&nbsp;›</span>{{end}}{{with .Parent}}<a class="parent wide" href="{{$.Up}}">{{.}}</a><span class="sep wide">&nbsp;›</span>{{end}}{{end}}
+{{define "trail"}}{{if not .Parent}}<a class="brand phone wide" href="/" tabindex="-1">Courant</a><span class="sep phone wide">&nbsp;›</span>{{end}}{{with .Parent}}<a class="parent wide" href="{{$.Up}}">{{.}}</a><span class="sep wide">&nbsp;›</span>{{end}}{{end}}
 
 {{/* The app's icon leading the header without the sidebar, which has it: the way to All, as the name is there. */}}
 {{define "home"}}<a class="home phone" href="/" accesskey="a" title="All · ⌃⌥A" aria-label="All">{{template "mark" "bar"}}</a>{{end}}

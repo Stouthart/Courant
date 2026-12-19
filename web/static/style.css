@@ -1182,12 +1182,39 @@ body:has(.sign) { padding-bottom: 0; }
 @container (min-width: 514px) and (max-width: 845.98px) { .app { --n: 2; } }
 @container (min-width: 846px) and (max-width: 1028.98px) { .app { --n: 3; } }
 
-/* One column of cards, below 514px: what's marked .wide goes (a feed's folder in the breadcrumb, the way to Feeds
-   on Settings, whose card then keeps only its title line, and Check failing feeds while feeds fail, and the header's
-   Cards or List: View is in Settings), and paired form fields stack. */
+/* One column of cards, below 514px: what's marked .wide goes (a feed's folder in the breadcrumb, the way to Feeds on
+   Settings, whose card then keeps only its title line, and Check failing feeds while feeds fail, and the header's Cards
+   or List: View is in Settings), and paired form fields stack. The trail: a feed's, its own name alone, after the app's
+   icon. A page its folder tabs name shows Courant alone, in green, with its count where that fits too: the tab says
+   where you are (the page's name is kept for a screen reader). Feeds, Settings and a search show Courant before their
+   own name, as "Courant › Settings", where all of it fits, else their own name alone: the trail is then a line of text
+   that breaks only after the ›, one line high, showing its last line, so Courant never gives way to "C…". */
 @container (max-width: 513.98px) {
   .wide { display: none; }
-  h1 .title { margin-left: 0; } /* the trail is the page's own name alone, after the app's icon */
+  h1 .title { margin-left: 0; }
+  .bar:has(.chips) h1:has(> .brand) {
+    display: block;
+    height: 1lh;
+    overflow: hidden;
+    white-space: normal;
+    text-overflow: ellipsis;
+  }
+  .bar:has(.chips) h1:has(> .brand) > * { white-space: nowrap; }
+  .bar:has(.chips) h1 > .brand { display: inline; }
+  .bar:has(.chips) h1 > .brand::after { content: " "; font-size: 15px; white-space: normal; } /* the count's 4px */
+  .bar:has(.chips) h1 > .brand ~ .count { margin-left: 0; }
+  .bar:has(.chips) h1 > .brand ~ .title { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .bar:not(:has(.chips)) h1:has(> .brand) {
+    display: block;
+    height: 1lh;
+    overflow: hidden;
+    align-content: unsafe end;
+    white-space: normal;
+    text-overflow: ellipsis;
+  }
+  .bar:not(:has(.chips)) h1:has(> .brand) > * { white-space: nowrap; }
+  .bar:not(:has(.chips)) h1 > :is(.brand, .sep.phone) { display: inline; }
+  .bar:not(:has(.chips)) h1 > .sep.phone::after { content: " "; white-space: normal; } /* the one break, .25em */
   .section > .head:has(+ .wide):not(:has(~ .inline > form)) { margin-bottom: 0; }
   .pair { grid-template-columns: 1fr; }
   .find { --of: 2; } /* over one card, a third would cut the folders' names: half */

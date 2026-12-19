@@ -1,8 +1,12 @@
-<!-- 5.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 5.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 5.2 - December 2026
+
+- **Courant's name on a phone:** All, Favorites and a folder show Courant in green, with their count where it fits too, as the folder's tab says where you are. Feeds, Settings and a search show Courant before their own name, as `Courant › Settings`, where all of it fits, else their own name alone. A feed's page is as it was.
 
 ## 5.1 - December 2026
 

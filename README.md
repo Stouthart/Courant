@@ -1,4 +1,4 @@
-<!-- 5.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 5.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Courant, a small self-hosted feed reader
 
@@ -6,7 +6,7 @@ A feed reader in one binary: it fetches your **RSS, Atom and JSON** feeds into a
 
 <p align="center"><img src="docs/screenshot-mac.png" width="800" alt="Courant as a web app on a Mac, in light mode, at Courant › Android: the sidebar with Folders: Favorites, All with 1,230 and the folders from Android to Tech with their counts and a chevron each, Android chosen in blue with 163; Settings, Courant 5.1, at the sidebar's foot; then the heading Android, 7 feeds, with the refresh icon and, in one capsule, the search and list view icons; and article cards from Android Central, Android Headlines, SamMobile and Android Authority with their pictures, titles and summaries, three across."></p>
 
-This is **version 5.1**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 5.2**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
@@ -109,7 +109,7 @@ Then read its log for the setup code, `docker logs courant`, and open `http://<t
 - **HTTPS**, which installing the app needs, is a proxy in front or Courant's own: mount a folder with the certificate and the key, readable by user 65532, and name them, as in `-v /path/to/certs:/certs:ro … ghcr.io/stouthart/courant -cert /certs/home.crt -key /certs/home.key` (see [Certificate](#certificate)).
 - **The time zone** is UTC unless you give one: `-e TZ=Europe/Amsterdam`.
 - **Your feeds** from another reader, once, before the first start: `docker run --rm -v courant:/data -v "$PWD":/in:ro ghcr.io/stouthart/courant -import /in/feeds.opml`.
-- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:5` follows the 5.x versions (`:4` stays at 4.x), a full version such as `:5.1` stays where it is. From 3.x the first start is in setup: read the log for the code.
+- **Updating** is pulling the newer image and starting the container from it; the volume keeps everything. `:5` follows the 5.x versions (`:4` stays at 4.x), a full version such as `:5.2` stays where it is. From 3.x the first start is in setup: read the log for the code.
 
 With Docker Compose:
 
