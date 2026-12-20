@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"io"
 	"mime"
 	"net/http"
 	"strconv"
@@ -81,6 +82,15 @@ func (g *gzipWriter) Write(b []byte) (int, error) {
 		return g.gz.Write(b)
 	}
 	return g.ResponseWriter.Write(b)
+}
+
+// ReadFrom hands what isn't compressed, such as an image's file, on to the connection's own ReadFrom, which copies
+// with net/http's pooled buffer rather than a new one of up to 32 kB.
+func (g *gzipWriter) ReadFrom(src io.Reader) (int64, error) {
+	if rf, ok := g.ResponseWriter.(io.ReaderFrom); ok && g.decided && g.gz == nil {
+		return rf.ReadFrom(src)
+	}
+	return io.Copy(struct{ io.Writer }{g}, src)
 }
 
 func (g *gzipWriter) close() {

@@ -211,3 +211,27 @@ func TestConvertMaxItems(t *testing.T) {
 		t.Errorf("first title %q, last link %q; want First, %q", items[0].Title, items[maxItems-1].Link, want)
 	}
 }
+
+// TestConvertSharedGUID checks a feed whose items all carry one guid, as one that gives each the site's address: each
+// goes by its link, so all of them are stored, each with its own text.
+func TestConvertSharedGUID(t *testing.T) {
+	now := time.Now()
+	p := &gofeed.Feed{}
+	for i, title := range []string{"One", "Two", "Three"} {
+		pub := now.Add(-time.Duration(3-i) * time.Hour)
+		p.Items = append(p.Items, &gofeed.Item{Title: title, Link: fmt.Sprintf("/%d", i+1),
+			GUID: "https://example.com/", PublishedParsed: &pub})
+	}
+	base, _ := url.Parse("https://example.com/feed")
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), base.String())
+	if _, err := st.addItems(fid, convert(p, base, now)); err != nil {
+		t.Fatal(err)
+	}
+	var titles string
+	want := "One https://example.com/1, Two https://example.com/2, Three https://example.com/3"
+	if err := st.db.QueryRow(`SELECT group_concat(title || ' ' || link, ', ')
+		FROM (SELECT title, link FROM items ORDER BY id)`).Scan(&titles); err != nil || titles != want {
+		t.Errorf("three articles under one guid: %s, %v; want all three at their links", titles, err)
+	}
+}

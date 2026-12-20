@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -14,8 +13,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/mmcdole/gofeed"
 )
 
 // choice is one of several feeds a page advertises.
@@ -102,8 +99,11 @@ func (f *fetcher) findFeed(ctx context.Context, raw string) (found, error) {
 		return found{}, explain(err)
 	}
 	if len(body) <= maxFeed { // a larger one can still be a page that names its feed
-		if p, err := gofeed.NewParser().Parse(bytes.NewReader(body)); err == nil {
+		p, err := parseFeed(body)
+		if err == nil {
 			return named(found{URL: keep, Title: cmp.Or(plain(p.Title), final.Host), Site: resolve(final, p.Link)})
+		} else if errors.Is(err, errTooManyItems) {
+			return found{}, fmt.Errorf("That feed lists %v.", errTooManyItems)
 		}
 	}
 	links := feedLinks(body, final)
@@ -116,13 +116,15 @@ func (f *fetcher) findFeed(ctx context.Context, raw string) (found, error) {
 	case 1:
 		body, feedURL, keep, err := f.page(ctx, links[0].URL, maxBody)
 		if err != nil {
-			return found{}, fmt.Errorf("The page names a feed, but it doesn't load: %v", err)
+			return found{}, fmt.Errorf("The page names a feed, but it doesn't load: %v.", err)
 		}
 		if len(body) > maxFeed {
 			return found{}, fmt.Errorf("The page names a feed, but it's %v.", errFeedTooBig)
 		}
-		p, err := gofeed.NewParser().Parse(bytes.NewReader(body))
-		if err != nil {
+		p, err := parseFeed(body)
+		if errors.Is(err, errTooManyItems) {
+			return found{}, fmt.Errorf("The page names a feed, but it lists %v.", errTooManyItems)
+		} else if err != nil {
 			return found{}, errors.New("The page names a feed, but it isn't one.")
 		}
 		return named(found{URL: keep, Title: cmp.Or(plain(p.Title), links[0].Title, final.Host),
@@ -157,7 +159,7 @@ func explain(err error) error {
 	case errors.As(err, &se) && se.code == http.StatusNotFound:
 		return errors.New("Nothing at that address (HTTP 404).")
 	}
-	return fmt.Errorf("Couldn't load that address: %v", err)
+	return fmt.Errorf("Couldn't load that address: %v.", err)
 }
 
 // page fetches an address as the fetcher does and returns the body, the address it ended at, and the address to keep:

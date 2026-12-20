@@ -6,13 +6,17 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
 
 const keepBackups = 30
+
+// backupName is a backup's file name, which save gives it: a file of another name in the folder, such as one saved
+// from Feeds › Export (courant-YYYY-MM-DD.opml), is never taken for an old backup and deleted.
+var backupName = regexp.MustCompile(`^courant-\d{8}-\d{6}\.\d{3}\.opml$`)
 
 // backups keeps dated OPML copies of the feed list in dir, as files to copy elsewhere if the database is ever
 // lost or broken: courant-YYYYMMDD-HHMMSS.mmm.opml, the newest keepBackups of them. The milliseconds keep two
@@ -100,7 +104,7 @@ func (b *backups) list() ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if n := e.Name(); strings.HasPrefix(n, "courant-") && strings.HasSuffix(n, ".opml") && e.Type().IsRegular() {
+		if n := e.Name(); backupName.MatchString(n) && e.Type().IsRegular() {
 			names = append(names, n)
 		}
 	}

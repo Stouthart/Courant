@@ -30,6 +30,15 @@
 </form>
 </section>
 <section class="section">
+<h2 id="unread">Unread for</h2>
+<p class="meta">How long an article you haven't opened counts as unread after it was published: a day, a week, or all 30 days Courant keeps it, in this browser.</p>
+<form class="segs" method="post" action="/settings/unread" aria-labelledby="unread"><input type="hidden" name="back" value="{{.Here}}">
+<button class="seg{{if eq .Window 0}} on{{end}}" name="unread" value="day" aria-pressed="{{eq .Window 0}}">1 day</button>
+<button class="seg{{if eq .Window 1}} on{{end}}" name="unread" value="week" aria-pressed="{{eq .Window 1}}">7 days</button>
+<button class="seg{{if eq .Window 2}} on{{end}}" name="unread" value="month" aria-pressed="{{eq .Window 2}}">30 days</button>
+</form>
+</section>
+<section class="section">
 <h2 id="open">Open articles</h2>
 <p class="meta">Each in a tab of its own, with the list staying where it was, or in the tab you're reading in, in this browser.</p>
 <form class="segs" method="post" action="/settings/open" aria-labelledby="open"><input type="hidden" name="back" value="{{.Here}}">
@@ -97,7 +106,7 @@
 <dt>⌃⌥P ⌃⌥N</dt><dd>Newer or older articles</dd>
 <dt>⌃⌥S</dt><dd>Search; again to close it</dd>
 <dt>⌃⌥R</dt><dd>Refresh</dd>
-<dt>⌃⌥V</dt><dd>Cards or list, from two cards across</dd>
+<dt>⌃⌥V</dt><dd>Cards or List, from two cards across</dd>
 <dt>⌃⌥,</dt><dd>Settings, and again back where you were</dd>
 </dl>
 </section>

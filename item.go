@@ -21,14 +21,15 @@ import (
 // megabytes long: a summary and a title cut short, a feed's or a folder's name too (typed or imported as well); a link
 // or an image's address longer than any real one is none; an item's id past maxGUID goes by its hash.
 const (
-	maxSummary = 400  // characters kept; a card shows three lines
-	maxTitle   = 300  // of an article's title; a card shows three lines of it
-	maxName    = 100  // of a feed's or a folder's name
-	maxAddr    = 2000 // bytes of a link, a feed's or an image's address: what browsers and servers take anyway
-	maxGUID    = 500  // bytes of an item's id as stored
-	maxError   = 300  // characters of a failed check's reason, which the Feeds page shows
-	maxItems   = 1000 // of one check: no real feed offers more within keepFor, and each is a write
-	wantWidth  = 768  // image width to aim for: a card is up to about 380 px wide, so this covers a 2x screen
+	maxSummary = 400           // characters kept; a card shows three lines
+	maxTitle   = 300           // of an article's title; a card shows three lines of it
+	maxName    = 100           // of a feed's or a folder's name
+	maxAddr    = 2000          // bytes of a link, a feed's or an image's address: what browsers and servers take anyway
+	maxGUID    = 500           // bytes of an item's id as stored
+	maxError   = 300           // characters of a failed check's reason, which the Feeds page shows
+	maxItems   = 1000          // of one check: no real feed offers more within keepFor, and each is a write
+	maxKept    = 10 * maxItems // of one feed, its newest (addItems): one that floods can't fill the drive
+	wantWidth  = 768           // image width to aim for: a card is up to about 380 px wide, so this covers a 2x screen
 )
 
 // convert turns a parsed feed into items to store, all unread. Items older than keepFor are left out; older ones
@@ -38,6 +39,14 @@ func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 	// feeds.harvardbusiness.org, its articles on hbr.org.
 	if site := resolve(base, p.Link); site != "" {
 		base, _ = url.Parse(site)
+	}
+	// A guid that several items share, as a feed that gives each the site's address, names none of them: each goes by
+	// its link, or the first would take the others' text in turn (addItems) and they'd never be stored.
+	guids := make(map[string]int, len(p.Items))
+	for _, it := range p.Items {
+		if it.GUID != "" {
+			guids[it.GUID]++
+		}
 	}
 	horizon := now.Add(-keepFor)
 	items := make([]newItem, 0, min(len(p.Items), maxItems))
@@ -67,8 +76,12 @@ func convert(p *gofeed.Feed, base *url.URL, now time.Time) []newItem {
 		if summary == "" { // a description can be just an image; only then the whole article
 			summary = plain(it.Content)
 		}
+		guid := it.GUID
+		if guids[guid] > 1 {
+			guid = ""
+		}
 		items = append(items, newItem{
-			GUID:      itemGUID(it.GUID, link),
+			GUID:      itemGUID(guid, link),
 			Title:     clip(cmp.Or(plain(it.Title), "(untitled)"), maxTitle),
 			Link:      link,
 			Summary:   clip(summary, maxSummary),

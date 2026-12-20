@@ -56,17 +56,18 @@ type page struct {
 	Parent     string // the page above this one in the breadcrumb, such as Feeds above a feed; "" for none
 	Up         string // where Parent links: a feed's folder, or Feeds from a feed's edit page
 	V          string
-	Theme      string // "light" or "dark" from the device's cookie; "" follows the device
+	Theme      string // "light" or "dark" from the browser's cookie; "" follows the system
 	Path       string // where Refresh comes back to
 	Folder     int64
 	Feed       int64  // the one feed shown, or 0
 	Favorites  bool   // the Favorites page
-	HideRead   bool   // the device hides read articles (Settings), and this page leaves them out
-	NewTab     bool   // the device opens an article in a new tab (Settings)
-	List       bool   // the device shows the articles as a list, not as cards (Settings, or the header's toggle)
+	HideRead   bool   // the browser hides read articles (Settings), and this page leaves them out
+	Window     window // how long an unread article counts in this browser (Settings), set by side
+	NewTab     bool   // the browser opens an article in a new tab (Settings)
+	List       bool   // the browser shows the articles as a list, not as cards (Settings, or the header's toggle)
 	FeedCount  int    // All's or a folder's feeds, which its heading counts; 0 elsewhere
 	NoFeeds    bool   // not one feed yet: an empty list says where to add the first
-	SiteImages bool   // the device has its images from the sites, not from Courant (Settings)
+	SiteImages bool   // the browser has its images from the sites, not from Courant (Settings)
 	Search     bool   // the search page; Folder is the folder it searches, 0 for all
 	Query      string // its words, as typed
 	Close      string // where its magnifier closes it to: the folder it searches, or All
@@ -104,7 +105,7 @@ type page struct {
 	Cache      *cacheInfo // and its Images card; nil without a cache
 	LogoCard   bool       // and its Logo card, while there's a place for the logo
 	LogoV      string     // the logo's address, shown or not; "" for none
-	LogoOn     bool       // it shows on this device
+	LogoOn     bool       // it shows in this browser
 	LogoIs     string     // its type and size
 	Logo       string     // the logo's address while it shows in the sidebar; "" for none
 	Failing    int        // the feeds whose last check failed: the gear and the sidebar's Settings say so
@@ -126,11 +127,13 @@ func (p page) SettingsLink() string {
 	return "/settings?back=" + url.QueryEscape(here)
 }
 
-// side reads what the sidebar and the chips show, on every page: the folders with their unread counts and, under
-// each, its feeds; All's count, and the feeds failing, which turn the way to Settings to the warning color. The feeds
-// come back too, A to Z, with their addresses, which the article pages go on with.
-func (w *web) side(p *page) ([]feedName, map[int64]feedAddr, error) {
-	fs, names, total, err := w.st.folders()
+// side reads what the sidebar and the chips show, on every page: the folders with their unread counts in the
+// browser's window (Unread for, which it sets on the page) and, under each, its feeds; All's count, and the feeds
+// failing, which turn the way to Settings to the warning color. The feeds come back too, A to Z, with their
+// addresses, which the article pages go on with.
+func (w *web) side(p *page, r *http.Request) ([]feedName, map[int64]feedAddr, error) {
+	p.Window = unreadFor(r)
+	fs, names, total, err := w.st.folders(p.Window)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -214,6 +217,7 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("GET /settings", w.settings)
 	mux.HandleFunc("POST /settings/theme", w.setTheme)
 	mux.HandleFunc("POST /settings/read", w.setRead)
+	mux.HandleFunc("POST /settings/unread", w.setUnread)
 	mux.HandleFunc("POST /settings/open", w.setOpen)
 	mux.HandleFunc("POST /settings/view", w.setView)
 	mux.HandleFunc("POST /settings/images", w.setImages)
@@ -332,7 +336,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	p := page{Title: "All", Path: "/", List: listView(r), NewTab: newTab(r)}
-	names, paths, err := w.side(&p)
+	names, paths, err := w.side(&p, r)
 	if err != nil {
 		w.fail(rw, err)
 		return
@@ -440,10 +444,10 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p.NoFeeds = len(names) == 0
-	// A device that hides read articles has them left out of every page but Favorites, where nearly all are read,
+	// A browser that hides read articles has them left out of every page but Favorites, where nearly all are read,
 	// and a search, which looks for read ones too.
 	sc.unread = !sc.favorites && !p.Search && hideRead(r)
-	p.HideRead = sc.unread
+	p.HideRead, sc.window = sc.unread, p.Window
 	if ids := w.keptOn(rw, r, p.Path); sc.unread { // the ones just opened from here stay, for their hearts
 		sc.kept = ids
 	}
@@ -691,9 +695,9 @@ func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
 			p.LogoV, p.LogoOn, p.LogoIs = "/logo?v="+s.V, !logoHidden(r), logoKind(s)
 		}
 	}
-	_, _, err := w.side(&p)
+	_, _, err := w.side(&p, r)
 	if err == nil {
-		p.Totals, err = w.st.feedTotals()
+		p.Totals, err = w.st.feedTotals(p.Window)
 		p.Checking = p.Totals.Failing > 0 && w.f.checkingFailing()
 	}
 	if err != nil {
@@ -703,7 +707,7 @@ func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
 	w.render(rw, r, "settings", p)
 }
 
-// setTheme saves Appearance, so each device keeps its own choice; System forgets it.
+// setTheme saves Appearance, so each browser keeps its own choice; System forgets it.
 func (w *web) setTheme(rw http.ResponseWriter, r *http.Request) {
 	switch v := r.FormValue("theme"); v {
 	case "light", "dark":
@@ -717,7 +721,7 @@ func (w *web) setTheme(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
 }
 
-// setRead saves Read articles, so each device keeps its own choice; Hide, the default, forgets it.
+// setRead saves Read articles, so each browser keeps its own choice; Hide, the default, forgets it.
 func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("read") {
 	case "show":
@@ -731,7 +735,21 @@ func (w *web) setRead(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
 }
 
-// setOpen saves Open articles, so each device keeps its own choice; New tab, the default, forgets it.
+// setUnread saves Unread for, so each browser keeps its own choice; a day, the default, forgets it.
+func (w *web) setUnread(rw http.ResponseWriter, r *http.Request) {
+	switch v := r.FormValue("unread"); v {
+	case "week", "month":
+		w.setChoice(rw, r, "unread", v)
+	case "day":
+		w.setChoice(rw, r, "unread", "")
+	default:
+		http.Error(rw, "Bad form.", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
+}
+
+// setOpen saves Open articles, so each browser keeps its own choice; New tab, the default, forgets it.
 func (w *web) setOpen(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("open") {
 	case "tab":
@@ -745,7 +763,7 @@ func (w *web) setOpen(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, toSettings(r), http.StatusSeeOther)
 }
 
-// setImages saves Images, so each device keeps its own choice; Courant, the default, forgets it.
+// setImages saves Images, so each browser keeps its own choice; Courant, the default, forgets it.
 func (w *web) setImages(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("images") {
 	case "sites":
@@ -760,7 +778,7 @@ func (w *web) setImages(rw http.ResponseWriter, r *http.Request) {
 }
 
 // setView saves View, from Settings or from the header's toggle (from two cards across), which comes back to its page
-// (back): each device keeps its own; Cards, the default, forgets it.
+// (back): each browser keeps its own; Cards, the default, forgets it.
 func (w *web) setView(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("view") {
 	case "list":
@@ -783,13 +801,13 @@ func toSettings(r *http.Request) string {
 	return "/settings"
 }
 
-// listView is the device's View choice: true for the articles as a list, false, the default, for cards.
+// listView is the browser's View choice: true for the articles as a list, false, the default, for cards.
 func listView(r *http.Request) bool {
 	c, err := r.Cookie("view")
 	return err == nil && c.Value == "list"
 }
 
-// newTab is the device's Open articles choice: true, the default, to open an article in a new tab, the list staying
+// newTab is the browser's Open articles choice: true, the default, to open an article in a new tab, the list staying
 // where it was; false in the tab it's read in. A cookie from before New tab was the default says "tab", which means
 // the same.
 func newTab(r *http.Request) bool {
@@ -797,23 +815,60 @@ func newTab(r *http.Request) bool {
 	return err != nil || c.Value != "same"
 }
 
-// siteImages is the device's Images choice: true to have the images from the sites, not from Courant's cache.
+// siteImages is the browser's Images choice: true to have the images from the sites, not from Courant's cache.
 func siteImages(r *http.Request) bool {
 	c, err := r.Cookie("images")
 	return err == nil && c.Value == "sites"
 }
 
-// hideRead is the device's Read articles choice: true, the default, to leave the read ones out of the article pages.
+// hideRead is the browser's Read articles choice: true, the default, to leave the read ones out of the article pages.
 // A cookie from before Hide was the default says "hide", which means the same.
 func hideRead(r *http.Request) bool {
 	c, err := r.Cookie("read")
 	return err != nil || c.Value != "show"
 }
 
+// Mail is the address of a card's envelope: a new email in the browser's mail app, the article's title its subject
+// and its link the text.
+func (c card) Mail() string {
+	return "mailto:?subject=" + mailEscape(c.Title) + "&body=" + mailEscape(c.Link)
+}
+
+// mailEscape escapes s for a mailto: address's subject or body (RFC 6068): letters, digits and -._~!$*,:@ stay, as
+// they do in the page's href; the rest is escaped, a space as %20, as a + there is a plus.
+func mailEscape(s string) string {
+	const hex = "0123456789ABCDEF"
+	b := make([]byte, 0, len(s)+len(s)/2)
+	for i := range len(s) {
+		switch c := s[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', strings.IndexByte("-._~!$*,:@", c) >= 0:
+			b = append(b, c)
+		default:
+			b = append(b, '%', hex[c>>4], hex[c&15])
+		}
+	}
+	return string(b)
+}
+
+// unreadFor is the browser's Unread for choice: how long an unread article counts, a day (the default), a week or
+// a month.
+func unreadFor(r *http.Request) window {
+	c, err := r.Cookie("unread")
+	switch {
+	case err != nil:
+		return dayWindow
+	case c.Value == "week":
+		return weekWindow
+	case c.Value == "month":
+		return monthWindow
+	}
+	return dayWindow
+}
+
 // keptMax is how many read articles a list that hides them keeps on show at most: a bound on the cookie's size.
 const keptMax = 100
 
-// kept is the list that a device that hides read articles last opened articles from, as its key (keptKey), and their
+// kept is the list that a browser that hides read articles last opened articles from, as its key (keptKey), and their
 // ids, newest last. They stay on that list, read now, until another list is shown or Refresh (keptOn), so Back finds
 // them there for a heart. The cookie holds the key, a bar, and the ids with dots between.
 func kept(r *http.Request) (string, []int64) {
@@ -873,7 +928,7 @@ func (w *web) keep(rw http.ResponseWriter, r *http.Request, list string, id int6
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: w.secureCookies || r.TLS != nil})
 }
 
-// setChoice keeps a device's setting in a cookie for ten years; an empty value forgets it. Secure as the session
+// setChoice keeps a browser's setting in a cookie for ten years; an empty value forgets it. Secure as the session
 // cookie's is (secureCookies): behind an HTTPS proxy every cookie goes over HTTPS alone.
 func (w *web) setChoice(rw http.ResponseWriter, r *http.Request, name, value string) {
 	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
@@ -884,7 +939,7 @@ func (w *web) setChoice(rw http.ResponseWriter, r *http.Request, name, value str
 	http.SetCookie(rw, c)
 }
 
-// theme is the device's Appearance choice: "light", "dark", or "" to follow the device.
+// theme is the browser's Appearance choice: "light", "dark", or "" to follow the system.
 func theme(r *http.Request) string {
 	if c, err := r.Cookie("theme"); err == nil && (c.Value == "light" || c.Value == "dark") {
 		return c.Value
@@ -1015,7 +1070,7 @@ func (w *web) render(rw http.ResponseWriter, r *http.Request, name string, p pag
 
 func (w *web) renderStatus(rw http.ResponseWriter, r *http.Request, name string, p page, status int) {
 	p.V, p.Theme = w.assetHash, theme(r)
-	if w.logo != nil && !logoHidden(r) { // the sidebar's logo, unless this device hides it
+	if w.logo != nil && !logoHidden(r) { // the sidebar's logo, unless this browser hides it
 		if s := w.logo.get(); s.File != "" {
 			p.Logo = "/logo?v=" + s.V
 		}

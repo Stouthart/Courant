@@ -856,6 +856,140 @@ func TestHideRead(t *testing.T) {
 	}
 }
 
+// TestUnreadFor checks Settings › Unread for: a day, the default and the left one, a week or a month, each kept in
+// a cookie, decide which unread articles a page that hides read ones lists, and every count: a feed's heading, the
+// chips, the Feeds page, a feed's own page and Settings' totals. An unknown value, in the form or the cookie, is
+// refused or taken as a day.
+func TestUnreadFor(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	now := time.Now().Unix()
+	const day = 24 * 60 * 60
+	st.addItems(fid, []newItem{{GUID: "h", Title: "An hour old", Link: "https://example.com/h", Published: now - 3600},
+		{GUID: "d", Title: "Three days old", Link: "https://example.com/d", Published: now - 3*day},
+		{GUID: "w", Title: "Three weeks old", Link: "https://example.com/w", Published: now - 21*day},
+		{GUID: "r", Title: "Read", Link: "https://example.com/r", Published: now - 2*day, Read: true}})
+	if err := st.moveUnreadWindow(now - day); err != nil { // as a pass sets it
+		t.Fatal(err)
+	}
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path, unread string) string {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if unread != "" {
+			r.AddCookie(&http.Cookie{Name: "unread", Value: unread})
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec.Body.String()
+	}
+	feedPage := "/news/" + slug("Feed https://example.com/feed") // as mustFeed names it
+	for _, x := range []struct {
+		cookie string
+		n      int
+		listed []string
+	}{
+		{"", 1, []string{"An hour old"}},
+		{"day", 1, []string{"An hour old"}},
+		{"year", 1, []string{"An hour old"}},
+		{"week", 2, []string{"An hour old", "Three days old"}},
+		{"month", 3, []string{"An hour old", "Three days old", "Three weeks old"}},
+	} {
+		all := get("/", x.cookie)
+		for _, title := range []string{"An hour old", "Three days old", "Three weeks old", "Read"} {
+			if want := slices.Contains(x.listed, title); want != strings.Contains(all, ">"+title+"<") {
+				t.Errorf("unread=%q: All lists %q: %v, want %v", x.cookie, title, !want, want)
+			}
+		}
+		if !strings.Contains(all, fmt.Sprintf(`>News<span>%d</span></a>`, x.n)) {
+			t.Errorf("unread=%q: the News chip doesn't count %d", x.cookie, x.n)
+		}
+		if page := get(feedPage, x.cookie); !strings.Contains(page, fmt.Sprintf(`<span class="count">%d unread</span>`, x.n)) {
+			t.Errorf("unread=%q: the feed's heading doesn't count %d", x.cookie, x.n)
+		}
+		if page := get("/feeds", x.cookie); !strings.Contains(page, fmt.Sprintf(`<span class="meta">%d unread</span>`, x.n)) {
+			t.Errorf("unread=%q: the Feeds page doesn't count %d", x.cookie, x.n)
+		}
+		if page := get("/feeds/1", x.cookie); !strings.Contains(page, fmt.Sprintf(`<p class="meta">%d unread`, x.n)) {
+			t.Errorf("unread=%q: the feed's own page doesn't count %d", x.cookie, x.n)
+		}
+		read := 0 // the read one is two days old: in a week and a month
+		if x.n > 1 {
+			read = 1
+		}
+		settings := get("/settings", x.cookie)
+		if want := fmt.Sprintf("1 feed · %d unread · %d read</span>", x.n, read); !strings.Contains(settings, want) {
+			t.Errorf("unread=%q: Settings' totals %q, want %q", x.cookie, regexp.MustCompile(`\d+ feeds? · [^<]*`).
+				FindString(settings), want)
+		}
+		chosen := map[int]string{1: "day", 2: "week", 3: "month"}[x.n]
+		if !strings.Contains(settings, `class="seg on" name="unread" value="`+chosen+`" aria-pressed="true"`) ||
+			strings.Count(settings, `class="seg on" name="unread"`) != 1 {
+			t.Errorf("unread=%q: Settings doesn't show %s alone as chosen", x.cookie, chosen)
+		}
+	}
+	post := func(value string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/settings/unread", strings.NewReader("unread="+value))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	for _, v := range []string{"week", "month"} {
+		if c := post(v).Result().Cookies(); len(c) != 1 || c[0].Name != "unread" || c[0].Value != v || c[0].MaxAge <= 0 {
+			t.Errorf("%s set %+v", v, c)
+		}
+	}
+	if c := post("day").Result().Cookies(); len(c) != 1 || c[0].Name != "unread" || c[0].MaxAge >= 0 {
+		t.Errorf("day set %+v; want the cookie forgotten", c)
+	}
+	if rec := post("year"); rec.Code != http.StatusBadRequest {
+		t.Errorf("unread=year: %d, want 400", rec.Code)
+	}
+}
+
+// TestMailLink checks each card's envelope, beside its heart and in its swipe: a mailto: address the mail app reads
+// back as the article's title and link, whatever their signs (a + stays a plus, a space is %20), in cards and list.
+func TestMailLink(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	title, link := `Tom & Jerry: "50% off" + more`, "https://example.com/a?b=1&c=two words"
+	st.addItems(fid, []newItem{{GUID: "a", Title: title, Link: link, Published: time.Now().Unix()}})
+	h := newWeb(st, nil, nil).routes()
+	for _, view := range []string{"cards", "list"} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.AddCookie(&http.Cookie{Name: "view", Value: view})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		hrefs := regexp.MustCompile(`<a (?:class="mail" )?href="(mailto:[^"]*)" aria-label="Email ([^"]*)" title="Email">`).
+			FindAllStringSubmatch(rec.Body.String(), -1)
+		if len(hrefs) != 2 {
+			t.Fatalf("%s: %d envelopes, want 2 (the card's and its swipe's)", view, len(hrefs))
+		}
+		for _, m := range hrefs {
+			addr := html.UnescapeString(m[1])
+			if strings.Contains(addr, "+") || strings.Contains(addr, " ") {
+				t.Errorf("%s: %q has a + or a space", view, addr)
+			}
+			q, err := url.ParseQuery(strings.TrimPrefix(addr, "mailto:?"))
+			if err != nil || q.Get("subject") != title || q.Get("body") != link || html.UnescapeString(m[2]) != title {
+				t.Errorf("%s: %q reads back as %q, %q, %v", view, addr, q.Get("subject"), q.Get("body"), err)
+			}
+		}
+	}
+}
+
+// TestMailEscaping checks a card's mail address against RFC 6068: what it and the page's own escaping allow as is
+// stays (a link's colon, a title's comma), the rest is escaped, a space as %20 and a + as %2B, never as a + for a
+// space.
+func TestMailEscaping(t *testing.T) {
+	c := card{Title: `Ça (va), "50%" & + ok? #1`, Link: "https://example.com/a?b=1&c=d;e#f"}
+	want := "mailto:?subject=%C3%87a%20%28va%29,%20%2250%25%22%20%26%20%2B%20ok%3F%20%231" +
+		"&body=https:%2F%2Fexample.com%2Fa%3Fb%3D1%26c%3Dd%3Be%23f"
+	if got := c.Mail(); got != want {
+		t.Errorf("Mail() =\n%s\nwant\n%s", got, want)
+	}
+}
+
 // TestKeptForHearts checks that with read articles hidden, an article opened from a list stays on that list, read, so
 // Back finds it there for its heart, also after the heart, on a later page of the list, and after a visit to Settings
 // or Feeds; but showing another list (All, another folder, Favorites, the search bar, a search) or Refresh lets go of
@@ -1322,7 +1456,6 @@ func TestFavorites(t *testing.T) {
 	}
 }
 
-// TestImportErrors checks that an import without a file, or with one over 2 MB, says so on the Feeds page, in red,
 // TestSkipToContent: every page starts with Skip to content, to its one main, which can take the focus.
 func TestSkipToContent(t *testing.T) {
 	st := newTestStore(t)
@@ -1332,7 +1465,7 @@ func TestSkipToContent(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		page := rec.Body.String()
-		if rec.Code != http.StatusOK || !strings.Contains(page, "<body>\n<a class=\"skip\" href=\"#main\">Skip to content</a>\n") ||
+		if rec.Code != http.StatusOK || !strings.Contains(page, "<body>\n<a class=\"skip pill primary\" href=\"#main\">Skip to content</a>\n") ||
 			strings.Count(page, "<main") != 1 || strings.Count(page, `<main class="`) != strings.Count(page, `" id="main" tabindex="-1"`) {
 			t.Errorf("%s (%d): Skip to content isn't first, or not to the page's one main", path, rec.Code)
 		}
@@ -1369,6 +1502,7 @@ func TestSmallForms(t *testing.T) {
 	}
 }
 
+// TestImportErrors checks that an import without a file, or with one over 2 MB, says so on the Feeds page, in red,
 // as a file that isn't OPML does.
 func TestImportErrors(t *testing.T) {
 	st := newTestStore(t)
@@ -1656,7 +1790,7 @@ func TestAddFeedWait(t *testing.T) {
 		t.Fatalf("Add feed with a slow first check: %d %q after %v", rec.Code, rec.Header().Get("Location"),
 			time.Since(start))
 	}
-	fs, err := st.feedList(0)
+	fs, err := st.feedList(0, dayWindow)
 	if err != nil || len(fs) != 1 || utf8.RuneCountInString(fs[0].Title) != maxName || len(fs[0].Folder) != maxName {
 		t.Fatalf("the feed added: %v, %+v", err, fs)
 	}
@@ -1723,7 +1857,7 @@ func TestTotalsRead(t *testing.T) {
 	}
 	read("Article 0") // in the window
 	read("Article 3") // before it: neither counted as unread, nor as read
-	if tot, err := st.feedTotals(); err != nil || tot.Unread != 2 || tot.Read != 1 {
+	if tot, err := st.feedTotals(dayWindow); err != nil || tot.Unread != 2 || tot.Read != 1 {
 		t.Errorf("totals %+v, %v; want 2 unread and 1 read", tot, err)
 	}
 	if page := card(); !strings.Contains(page, "1 feed · 2 unread · 1 read</span>") {
@@ -1845,7 +1979,7 @@ func TestSettingsPills(t *testing.T) {
 	}
 	forms := regexp.MustCompile(`<form class="segs[^"]*"[^>]* (aria-labelledby="[^"]+"|aria-label="[^"]+")>`).
 		FindAllStringSubmatch(settings, -1)
-	if len(forms) != 5 { // View, Read articles, Open articles, Images (no cache here: none), Appearance; no logo yet
+	if len(forms) != 6 { // View, Read articles, Unread for, Open articles, Images (no cache here: none), Appearance; no logo yet
 		t.Logf("%d rows of choices on this Settings", len(forms))
 	}
 	names := map[string]bool{}
@@ -1856,8 +1990,8 @@ func TestSettingsPills(t *testing.T) {
 		}
 		names[name] = true
 	}
-	if len(forms) < 4 || len(named) != 6 {
-		t.Errorf("%d rows on Settings, %d named in the sheet; want at least 4, and 6", len(forms), len(named))
+	if len(forms) < 5 || len(named) != 7 {
+		t.Errorf("%d rows on Settings, %d named in the sheet; want at least 5, and 7", len(forms), len(named))
 	}
 }
 
@@ -1907,7 +2041,7 @@ func TestFeedFormsLeaveNoFolder(t *testing.T) {
 func TestSaveRemovedFeed(t *testing.T) {
 	st := newTestStore(t)
 	id := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
-	if err := st.removeFeed(id); err != nil {
+	if _, err := st.removeFeed(id); err != nil {
 		t.Fatal(err)
 	}
 	h := newWeb(st, newFetcher(context.Background(), st), &backups{st: st, dir: t.TempDir()}).routes()
@@ -1929,6 +2063,30 @@ func TestAge(t *testing.T) {
 		400 * 24 * time.Hour: now.Add(-400 * 24 * time.Hour).Format("Jan 2, 2006")} {
 		if got := age(now.Add(-d).Unix()); got != want {
 			t.Errorf("%v ago: %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestRemoveFeedOpensItsFolder checks that removing a feed comes back to the Feeds page with its folder open, or
+// with the feeds without a folder open for one in none; and that its folder still opens, as it was, when it went with
+// its last feed.
+func TestRemoveFeedOpensItsFolder(t *testing.T) {
+	st := newTestStore(t)
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	music := mustFolder(t, st, "Music")
+	a, b := mustFeed(t, st, music, "https://example.com/a"), mustFeed(t, st, music, "https://example.com/b")
+	none := mustFeed(t, st, sql.NullInt64{}, "https://example.com/c")
+	key := groupKey(music.Int64)
+	for _, c := range []struct {
+		id   int64
+		want string
+	}{{a, key}, {none, "no-folder"}, {b, key}} {
+		r := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/feeds/%d/remove", c.id), strings.NewReader("sure=yes"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if got, want := rec.Header().Get("Location"), "/feeds?msg=removed&open="+c.want+"#"+c.want; got != want {
+			t.Errorf("feed %d removed: to %q, want %q", c.id, got, want)
 		}
 	}
 }

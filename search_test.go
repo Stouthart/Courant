@@ -155,7 +155,7 @@ func TestSearch(t *testing.T) {
 	if got := find("modular", 0); got != "" {
 		t.Errorf("a pruned article is still found: %q", got)
 	}
-	if err := st.removeFeed(n); err != nil {
+	if _, err := st.removeFeed(n); err != nil {
 		t.Fatal(err)
 	}
 	if got := find("eindhoven", 0); got != "Café culture" {
@@ -260,7 +260,7 @@ func TestSearchPage(t *testing.T) {
 		t.Errorf("a search with a NUL: %d, want 400", rec.Code)
 	}
 	if page := get(fmt.Sprintf("/search?q=synth&folder=%d", music.Int64), false); !strings.Contains(page,
-		`<a class="icon on" href="/music" accesskey="s" title="Close search · ⌃⌥S" aria-label="Close search">`) {
+		`<a class="icon on" href="/music" accesskey="s" title="Close Search · ⌃⌥S" aria-label="Close Search">`) {
 		t.Error("the magnifier on a search in Music doesn't close it to Music, chosen")
 	}
 	if page := get("/search?q=synth", false); !strings.Contains(page, `<a class="icon on" href="/" accesskey="s"`) {

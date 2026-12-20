@@ -464,7 +464,7 @@ func TestExplain(t *testing.T) {
 		{&statusError{403, "403 Forbidden"}, "refuses feed readers (HTTP 403 Forbidden)"},
 		{&statusError{404, "404 Not Found"}, "Nothing at that address"},
 		{fmt.Errorf("dial: %w", errLocal), "on your own network"},
-		{errors.New("something else"), "Couldn't load that address: something else"},
+		{errors.New("something else"), "Couldn't load that address: something else."},
 	} {
 		if got := explain(c.err).Error(); !strings.Contains(got, c.want) {
 			t.Errorf("explain(%v) = %q, want it to contain %q", c.err, got, c.want)
@@ -592,6 +592,25 @@ func TestOwnAddr(t *testing.T) {
 	}
 	if ownAddr(netip.MustParseAddr("192.0.2.77")) || ownAddr(netip.MustParseAddr("8.8.8.8")) {
 		t.Error("another's address taken for this machine's")
+	}
+}
+
+// TestOwnNetwork: an IPv6 address in the network of one of this machine's own, one of the home network's devices, is
+// its own too, as global as the internet's addresses are; an IPv4 address beside a public one of its own isn't (the
+// home network's are private, which public refuses), nor one in a network wider than a site's (48 bits).
+func TestOwnNetwork(t *testing.T) {
+	own := []net.Addr{
+		&net.IPNet{IP: net.ParseIP("2001:db8:1:2::5"), Mask: net.CIDRMask(64, 128)},
+		&net.IPNet{IP: net.ParseIP("192.0.2.5"), Mask: net.CIDRMask(24, 32)},
+		&net.IPNet{IP: net.ParseIP("2001:db9::1"), Mask: net.CIDRMask(32, 128)},
+	}
+	for addr, want := range map[string]bool{
+		"2001:db8:1:2::5": true, "2001:db8:1:2::99": true, "2001:db8:1:3::1": false,
+		"192.0.2.5": true, "192.0.2.10": false, "2001:db9:ffff::1": false,
+	} {
+		if got := ownOf(netip.MustParseAddr(addr), own); got != want {
+			t.Errorf("%s: %v, want %v", addr, got, want)
+		}
 	}
 }
 
@@ -1098,6 +1117,72 @@ func TestFeedTooBig(t *testing.T) {
 			t.Errorf("Add feed of %s: %v", p, err)
 		}
 	}
+}
+
+// TestFeedTooManyItems checks that a feed of empty items by the hundred thousand, which takes hundreds of times its
+// bytes in memory to parse, isn't parsed: as RSS, as Atom or as JSON, at a check and when it's added; and that a large
+// real feed still is.
+func TestFeedTooManyItems(t *testing.T) {
+	st := newTestStore(t)
+	fill := func(head, each, tail string) string {
+		return head + strings.Repeat(each, (maxFeed-len(head)-len(tail))/len(each)) + tail
+	}
+	var real strings.Builder
+	real.WriteString(`<rss version="2.0"><channel><title>F</title>`)
+	for i := range 3 * maxItems {
+		fmt.Fprintf(&real, `<item><title>T</title><link>https://example.com/%d</link></item>`, i)
+	}
+	real.WriteString(`</channel></rss>`)
+	bodies := map[string]string{
+		"/rss":  fill(`<rss version="2.0"><channel><title>F</title>`, `<item/>`, `</channel></rss>`),
+		"/atom": fill(`<feed xmlns="http://www.w3.org/2005/Atom"><title>F</title>`, `<entry/>`, `</feed>`),
+		"/json": fill(`{"version":"https://jsonfeed.org/version/1.1","title":"F","items":[`, `{},`, `{}]}`),
+		"/real": real.String(),
+		// One article of code: its braces are text, however many, an escaped quote among them.
+		"/code": `{"version":"https://jsonfeed.org/version/1.1","title":"F","items":[{"id":"1","url":"https://example.com/1",` +
+			`"content_html":"` + strings.Repeat(`a{b\"{`, tooManyItems) + `"}]}`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		io.WriteString(rw, bodies[r.URL.Path])
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	defer f.tr.CloseIdleConnections()
+	folder := mustFolder(t, st, "News")
+	for p := range bodies {
+		id := mustFeed(t, st, folder, server.URL+p)
+		if err := f.checkNow(id); err != nil {
+			t.Fatal(err)
+		}
+		want := errTooManyItems.Error()
+		if p == "/real" || p == "/code" {
+			want = ""
+		} else if _, err := f.findFeed(t.Context(), server.URL+p); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Add feed of %s: %v; want %q", p, err, want)
+		}
+		if fd, err := st.getFeed(id); err != nil || fd.LastError != want {
+			t.Errorf("the check of %s: %q, %v; want %q", p, fd.LastError, err, want)
+		}
+	}
+}
+
+// TestParseOneAtATime checks that a feed is parsed only while no other is: eight checks at once would take eight
+// times the memory.
+func TestParseOneAtATime(t *testing.T) {
+	parsing <- struct{}{}
+	done := make(chan struct{})
+	go func() {
+		parseFeed([]byte(`<rss version="2.0"><channel><title>F</title></channel></rss>`))
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Error("a feed was parsed while another was")
+	case <-time.After(50 * time.Millisecond):
+	}
+	<-parsing
+	<-done
 }
 
 // TestFindFeedRedirect checks that Add feed keeps the address a feed moved to for good (301, 308), and the one it was

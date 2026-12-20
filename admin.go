@@ -126,11 +126,11 @@ func (w *web) feedsPage(r *http.Request) (page, error) {
 	case "favorites":
 		p.FavNote, p.Note = p.Note, ""
 	}
-	_, _, err := w.side(&p)
+	_, paths, err := w.side(&p, r)
 	if err != nil {
 		return p, err
 	}
-	if p.Feeds, err = w.st.feedList(0); err != nil {
+	if p.Feeds, err = w.st.feedList(0, p.Window); err != nil {
 		return p, err
 	}
 	if p.FolderList, err = w.st.folderList(); err != nil {
@@ -141,16 +141,6 @@ func (w *web) feedsPage(r *http.Request) (page, error) {
 		return p, err
 	}
 	// Each feed's name opens its articles, at the address the article pages give it.
-	fs := make([]folder, len(p.FolderList))
-	for i, fo := range p.FolderList {
-		fs[i] = folder{ID: fo.ID, Name: fo.Name}
-	}
-	withSlugs(fs)
-	names := make([]feedName, len(p.Feeds))
-	for i, f := range p.Feeds {
-		names[i] = feedName{ID: f.ID, FolderID: f.FolderID, Title: f.Title}
-	}
-	paths := feedPaths(fs, byTitle(names))
 	for i := range p.Feeds {
 		p.Feeds[i].Path = paths[p.Feeds[i].ID].Path
 	}
@@ -289,7 +279,7 @@ func (w *web) addFeed(rw http.ResponseWriter, r *http.Request) {
 
 // editPage is one feed's page: its name, folder and address to change, its status, Check now and Remove.
 func (w *web) editPage(r *http.Request, id int64) (page, error) {
-	fs, err := w.st.feedList(id)
+	fs, err := w.st.feedList(id, unreadFor(r))
 	if err != nil {
 		return page{}, err
 	}
@@ -305,7 +295,7 @@ func (w *web) editPage(r *http.Request, id int64) (page, error) {
 	if r.URL.Query().Get("msg") == "adding" && (fs[0].LastOK > 0 || fs[0].Errors > 0) {
 		p.Note = notes["added"]
 	}
-	if _, _, err = w.side(&p); err != nil {
+	if _, _, err = w.side(&p, r); err != nil {
 		return p, err
 	}
 	p.FolderList, err = w.st.folderList()
@@ -431,15 +421,13 @@ func (w *web) removeFeed(rw http.ResponseWriter, r *http.Request) {
 		http.Redirect(rw, r, fmt.Sprintf("/feeds/%d", id), http.StatusSeeOther)
 		return
 	}
-	key := "" // the folder it was in, to show open afterwards
-	if fs, err := w.st.feedList(id); err == nil && len(fs) > 0 {
-		key = groupKey(fs[0].FolderID)
-	}
-	if err := w.st.removeFeed(id); err != nil {
+	folder, err := w.st.removeFeed(id)
+	if err != nil {
 		w.fail(rw, err)
 		return
 	}
 	w.bk.save()
+	key := groupKey(folder) // the folder it was in, shown open
 	http.Redirect(rw, r, fmt.Sprintf("/feeds?msg=removed&open=%s#%s", key, key), http.StatusSeeOther)
 }
 
@@ -563,7 +551,7 @@ func (w *web) importFeeds(rw http.ResponseWriter, r *http.Request) {
 	}
 	n, err := readOPML(w.st, bytes.NewReader(file), maxFeeds)
 	if bad := (badFile{}); errors.As(err, &bad) {
-		w.refuse(rw, r, "That file isn't OPML: "+err.Error())
+		w.refuse(rw, r, "That file isn't OPML: "+err.Error()+".")
 		return
 	} else if errors.Is(err, errTooMany) {
 		w.refuse(rw, r, "That file has too many feeds for one import (over 1,000).")
@@ -601,7 +589,7 @@ func (w *web) importFavorites(rw http.ResponseWriter, r *http.Request) {
 	}
 	n, skipped, nolink, err := readFavorites(w.st, bytes.NewReader(file), time.Now())
 	if bad := (badFile{}); errors.As(err, &bad) {
-		w.refuse(rw, r, "That file isn't RSS: "+err.Error())
+		w.refuse(rw, r, "That file isn't RSS: "+err.Error()+".")
 		return
 	} else if errors.Is(err, errTooMany) {
 		w.refuse(rw, r, "That file has too many favorites for one import (over 2,000).")

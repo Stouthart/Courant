@@ -10,6 +10,7 @@
 
 .segs[aria-labelledby="view"] .on { view-transition-name: seg-view; }
 .segs[aria-labelledby="read"] .on { view-transition-name: seg-read; }
+.segs[aria-labelledby="unread"] .on { view-transition-name: seg-unread; }
 .segs[aria-labelledby="open"] .on { view-transition-name: seg-open; }
 .segs[aria-labelledby="images"] .on { view-transition-name: seg-images; }
 .segs[aria-labelledby="appearance"] .on { view-transition-name: seg-appearance; }

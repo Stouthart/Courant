@@ -384,8 +384,9 @@ func TestFavoritesPages(t *testing.T) {
 		{"/favorites/import", "", "", "Choose an RSS file of favorites to import."},
 		{"/feeds/import", "", "", "Choose an OPML file to import."},
 		{"/favorites/import", "rss", "<opml></opml>", "That file isn&#39;t RSS: "},
-		{"/favorites/import", "rss", "<rss/>", "That file isn&#39;t RSS: it has no channel"},
-		{"/favorites/import", "rss", file + "<rss></rss>", "That file isn&#39;t RSS: there&#39;s more after &lt;/rss&gt;"},
+		{"/favorites/import", "rss", "<rss/>", "That file isn&#39;t RSS: it has no channel."},
+		{"/favorites/import", "rss", file + "<rss></rss>", "That file isn&#39;t RSS: there&#39;s more after &lt;/rss&gt;."},
+		{"/feeds/import", "opml", "<opml></opml><opml/>", "That file isn&#39;t OPML: there&#39;s more after &lt;/opml&gt;."},
 		{"/feeds/import", "opml", file, "That file isn&#39;t OPML: "},
 		{"/favorites/import", "rss", strings.Repeat("x", maxImport), "That file isn&#39;t RSS: "},
 		{"/feeds/import", "opml", strings.Repeat("x", maxImport), "That file isn&#39;t OPML: "},
@@ -407,7 +408,7 @@ func TestFavoritesPages(t *testing.T) {
 		}
 	}
 
-	if fs, _ := st.feedList(0); len(fs) != 1 {
+	if fs, _ := st.feedList(0, dayWindow); len(fs) != 1 {
 		t.Errorf("a refused OPML file added feeds: %d now, want the 1 there was", len(fs))
 	}
 	if rec := post("/feeds/import", upload("opml", "<opml><body>"+manyFeeds(maxFeeds)+"</body></opml>"), form); rec.Header().Get("Location") != fmt.Sprintf("/feeds?msg=imported&n=%d#opml", maxFeeds) {

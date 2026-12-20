@@ -170,15 +170,25 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 }
 
 // ownAddr: ip is an address of this machine's own, as its interfaces have them now, as the router's internet address
-// when Courant runs on it, which could reach its services or a port it forwards home; all are, while they can't be
-// read.
+// when Courant runs on it, which could reach its services or a port it forwards home, or one of its network's devices
+// over IPv6 (ownOf); all are, while they can't be read.
 func ownAddr(ip netip.Addr) bool {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return true
 	}
+	return ownOf(ip, addrs)
+}
+
+// ownOf: ip is one of addrs, or an IPv6 address in the network of one of them, 48 bits or longer: the devices of the
+// home network, whose IPv6 addresses are as global as the internet's, so public lets them by.
+func ownOf(ip netip.Addr, addrs []net.Addr) bool {
 	for _, a := range addrs {
-		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Unmap() == ip {
+		p, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			continue
+		}
+		if p.Addr().Unmap() == ip || ip.Is6() && p.Addr().Is6() && p.Bits() >= 48 && p.Contains(ip) {
 			return true
 		}
 	}
@@ -197,6 +207,49 @@ func (e *statusError) Error() string { return "HTTP " + e.status }
 var errTooBig = fmt.Errorf("larger than %d MB", maxBody>>20)
 
 var errFeedTooBig = fmt.Errorf("larger than %d MB", maxFeed>>20)
+
+// tooManyItems is more items than a feed may list to be parsed: ten times what a check takes (maxItems). Empty items
+// by the hundred thousand, as a broken or hostile feed can send within maxFeed, take hundreds of times their bytes in
+// memory to parse.
+const tooManyItems = 10 * maxItems
+
+var errTooManyItems = fmt.Errorf("more than %s articles", num(tooManyItems))
+
+// parsing lets one feed be parsed at a time: eight checks at once (workers) would take eight times the memory.
+var parsing = make(chan struct{}, 1)
+
+// parseFeed parses body as a feed, one at a time (parsing), unless it lists tooManyItems or more.
+func parseFeed(body []byte) (*gofeed.Feed, error) {
+	if listed(body) >= tooManyItems {
+		return nil, errTooManyItems
+	}
+	parsing <- struct{}{}
+	defer func() { <-parsing }()
+	return gofeed.NewParser().Parse(bytes.NewReader(body))
+}
+
+// listed counts the items body lists, or more: each RSS item's and Atom entry's opening tag, or in JSON, which starts
+// with a brace, each object, by its brace outside the strings: not those in an article's text, as its code's.
+func listed(body []byte) int {
+	b := bytes.TrimLeft(body, "\ufeff \t\r\n")
+	if len(b) == 0 || b[0] != '{' {
+		return bytes.Count(body, []byte("<item")) + bytes.Count(body, []byte("<entry"))
+	}
+	n, in, escaped := 0, false, false
+	for _, c := range b {
+		switch {
+		case escaped:
+			escaped = false
+		case in && c == '\\':
+			escaped = true
+		case c == '"':
+			in = !in
+		case !in && c == '{':
+			n++
+		}
+	}
+	return n
+}
 
 // readBody reads at most limit bytes, and says so (tooBig) when there's more, rather than parsing a truncated feed and
 // calling it "not a feed".
@@ -630,8 +683,10 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 	sum := int64(h.Sum64())
 	n, ttl := 0, time.Duration(0)
 	if sum != fd.Hash { // a server without ETag or Last-Modified still sends the same bytes
-		parsed, err := gofeed.NewParser().Parse(bytes.NewReader(body))
-		if err != nil {
+		parsed, err := parseFeed(body)
+		if errors.Is(err, errTooManyItems) {
+			return 0, hint, 0, err
+		} else if err != nil {
 			mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 			return 0, hint, 0, fmt.Errorf("not a feed (%s)", cmp.Or(mt, "no content type"))
 		}

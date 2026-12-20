@@ -150,14 +150,14 @@ func TestPaging(t *testing.T) {
 	if err := st.markFolderRead(news.Int64, 3); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, total, _ := st.folders(); total != 7 {
+	if _, _, total, _ := st.folders(dayWindow); total != 7 {
 		t.Errorf("Mark as read up to id 3 left %d unread, want 7", total)
 	}
 	maxID, _ := st.maxItemID()
 	if err := st.markFolderRead(news.Int64, maxID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, total, _ := st.folders(); total != 0 {
+	if _, _, total, _ := st.folders(dayWindow); total != 0 {
 		t.Errorf("after Mark as read, %d unread", total)
 	}
 }
@@ -200,7 +200,7 @@ func TestQuietClockAfterAddressEdit(t *testing.T) {
 	if err := st.updateFeed(id, "Renamed", "https://example.com/old", sql.NullInt64{}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := st.feedList(id)
+	rows, err := st.feedList(id, dayWindow)
 	if err != nil || len(rows) != 1 || !rows[0].Quiet || rows[0].LastNew != old {
 		t.Fatalf("a name change reset the quiet clock: %+v, %v", rows, err)
 	}
@@ -216,11 +216,11 @@ func TestQuietClockAfterAddressEdit(t *testing.T) {
 	if _, err := st.saveFeed(fd, time.Now().Add(time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = st.feedList(id)
+	rows, err = st.feedList(id, dayWindow)
 	if err != nil || len(rows) != 1 || rows[0].Quiet || rows[0].LastNew < start {
 		t.Fatalf("the new address inherited the old quiet clock: %+v, %v", rows, err)
 	}
-	if totals, err := st.feedTotals(); err != nil || totals.Quiet != 0 {
+	if totals, err := st.feedTotals(dayWindow); err != nil || totals.Quiet != 0 {
 		t.Errorf("Settings still calls the new address quiet: %+v, %v", totals, err)
 	}
 }
@@ -289,7 +289,7 @@ func TestOPMLRoundTrip(t *testing.T) {
 	if n, err := readOPML(c, strings.NewReader(odd), 0); n != 1 || err != nil {
 		t.Errorf("readOPML with a javascript: address = %d, %v; want 1, the child kept", n, err)
 	}
-	if fs, _ := c.feedList(0); len(fs) != 1 || fs[0].Site != "" {
+	if fs, _ := c.feedList(0, dayWindow); len(fs) != 1 || fs[0].Site != "" {
 		t.Errorf("imported feeds = %+v; want one, without the javascript: site", fs)
 	}
 	if _, err := readOPML(c, strings.NewReader(`<rss><channel><title>Not OPML</title></channel></rss>`), 0); err == nil {
@@ -363,10 +363,15 @@ func TestOPMLDuplicateDoesNotCreateFolder(t *testing.T) {
 }
 
 // TestBackups checks that a backup is skipped when nothing changed, that backups a few milliseconds apart don't
-// overwrite each other, and that only the newest keepBackups stay.
+// overwrite each other, and that only the newest keepBackups stay: a file of another name in the folder, such as one
+// saved from Feeds › Export, isn't one of them.
 func TestBackups(t *testing.T) {
 	st := newTestStore(t)
 	b := &backups{st: st, dir: t.TempDir()}
+	export := filepath.Join(b.dir, "courant-2026-12-01.opml")
+	if err := os.WriteFile(export, []byte("<opml/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	b.save()
 	b.save()
 	if names, err := b.list(); err != nil || len(names) != 1 {
@@ -388,6 +393,9 @@ func TestBackups(t *testing.T) {
 	newest, _ := os.ReadFile(filepath.Join(b.dir, names[len(names)-1]))
 	if n := strings.Count(string(newest), "xmlUrl="); n != keepBackups+5 {
 		t.Errorf("the newest backup holds %d feeds, want %d", n, keepBackups+5)
+	}
+	if _, err := os.Stat(export); err != nil {
+		t.Errorf("an export in the backups folder: %v; want it left alone", err)
 	}
 }
 
@@ -436,7 +444,7 @@ func TestInAll(t *testing.T) {
 	if all, unread := pageCounts(t, st, scope{}); all != 1 || unread != 1 {
 		t.Errorf("All counts %d, %d unread; want 1, 1", all, unread)
 	}
-	if _, _, total, _ := st.folders(); total != 1 {
+	if _, _, total, _ := st.folders(dayWindow); total != 1 {
 		t.Errorf("the All chip counts %d, want 1", total)
 	}
 	if all, _ := pageCounts(t, st, scope{folder: music.Int64}); all != 1 {
@@ -603,10 +611,10 @@ func TestFolderGoesWithLastFeed(t *testing.T) {
 	c := mustFeed(t, st, linux, "https://example.com/c")
 	exists := func(f sql.NullInt64) bool { ok, _ := st.folderExists(f.Int64); return ok }
 
-	if err := st.removeFeed(a); err != nil || !exists(music) {
+	if _, err := st.removeFeed(a); err != nil || !exists(music) {
 		t.Errorf("Music went with a feed still in it: %v", err)
 	}
-	if err := st.removeFeed(b); err != nil || exists(music) {
+	if _, err := st.removeFeed(b); err != nil || exists(music) {
 		t.Errorf("Music stayed after its last feed: %v", err)
 	}
 	if err := st.updateFeed(c, "C", "https://example.com/c", news); err != nil || exists(linux) || !exists(news) {
@@ -698,10 +706,10 @@ func TestMigrateDuplicates(t *testing.T) {
 	}
 }
 
-// pageCounts counts a scope as its article page does: folders, then counts.
+// pageCounts counts a scope as its article page does: folders, in the scope's window, then counts.
 func pageCounts(t *testing.T, st *store, sc scope) (all, unread int) {
 	t.Helper()
-	fs, ns, _, err := st.folders()
+	fs, ns, _, err := st.folders(sc.window)
 	if err == nil {
 		all, unread, err = st.counts(sc, fs, ns)
 	}
@@ -777,7 +785,7 @@ func TestScopes(t *testing.T) {
 		if off > 0 {
 			t.Errorf("%s: the own counts of %d feeds are off", stage, off)
 		}
-		fs, ns, allUnread, err := st.folders()
+		fs, ns, allUnread, err := st.folders(dayWindow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -860,7 +868,7 @@ func TestScopes(t *testing.T) {
 	add(11, m1, false, "seen again") // stored already: only its title changes
 	add(20, m2, false, "new")
 	check("one new, one seen again")
-	if err := st.removeFeed(gone); err != nil {
+	if _, err := st.removeFeed(gone); err != nil {
 		t.Fatal(err)
 	}
 	check("a feed removed")
@@ -931,7 +939,7 @@ func TestQueryPlans(t *testing.T) {
 			t.Errorf("%s, unread and kept, reads %q; want %q merged with the kept ones by id", x.name, p, unread)
 		}
 	}
-	if p := plan(feedCountsQuery); p != "SCAN feeds" {
+	if p := plan(feedCountsQuery(dayWindow)); p != "SCAN feeds" {
 		t.Errorf("the feeds' counts read %q, want the feeds alone", p)
 	}
 }
@@ -946,7 +954,9 @@ func TestMigrateCounts(t *testing.T) {
 	}
 	before := strings.Replace(schema, "  last_ok    INTEGER NOT NULL DEFAULT 0,    -- unix time\n"+
 		"  total      INTEGER NOT NULL DEFAULT 0,    -- its items, and\n"+
-		"  unread     INTEGER NOT NULL DEFAULT 0,    -- its unread ones in the window (unread_since): both kept by countTriggers\n"+
+		"  unread     INTEGER NOT NULL DEFAULT 0,    -- its unread ones in the day's window (unread_since),\n"+
+		"  unread7    INTEGER NOT NULL DEFAULT 0,    -- in the week's, and\n"+
+		"  unread30   INTEGER NOT NULL DEFAULT 0,    -- in the month's (windows): all four kept by countTriggers\n"+
 		"  last_new   INTEGER NOT NULL DEFAULT 0     -- unix time of the last check that added an article, or of the feed's start\n",
 		"  last_ok    INTEGER NOT NULL DEFAULT 0\n", 1)
 	if strings.Contains(before, "total      INTEGER") {
@@ -979,6 +989,136 @@ func TestMigrateCounts(t *testing.T) {
 	st.markRead(1)
 	if c := counts(); c != "1:2/0 2:2/2" {
 		t.Errorf("after one new and one read: %s, want 1:2/0 2:2/2", c)
+	}
+}
+
+// TestMigrateTriggerForm opens a database whose triggers read the window's start once for each window, as the first
+// build of 5.3 had them: they make way for the ones that read it once, and the counts are made anew; opened again,
+// it's left as it is.
+func TestMigrateTriggerForm(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "courant.db")
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := func(item, sign string) string {
+		set := `total = total ` + sign + ` 1`
+		for i := range windows {
+			wi := window(i)
+			set += `, ` + wi.col() + ` = ` + wi.col() + ` ` + sign + ` (` + item + `.read = 0 AND ` + item +
+				`.published > ` + wi.since() + `)`
+		}
+		return `UPDATE feeds SET ` + set + ` WHERE id = ` + item + `.feed_id;`
+	}
+	if _, err := st.db.Exec(`DROP TRIGGER feed_counts_insert; DROP TRIGGER feed_counts_delete;
+		DROP TRIGGER feed_counts_update;
+		CREATE TRIGGER feed_counts_insert AFTER INSERT ON items BEGIN ` + first("NEW", "+") + ` END;
+		CREATE TRIGGER feed_counts_delete AFTER DELETE ON items BEGIN ` + first("OLD", "-") + ` END;
+		CREATE TRIGGER feed_counts_update AFTER UPDATE OF read, feed_id, published ON items BEGIN
+		` + first("OLD", "-") + first("NEW", "+") + ` END;`); err != nil {
+		t.Fatal(err)
+	}
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	if _, err := st.addItems(fid, []newItem{{GUID: "a", Title: "A", Link: "https://example.com/a",
+		Published: time.Now().Unix()}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET unread7 = 99`); err != nil {
+		t.Fatal(err)
+	}
+	st.close()
+	if st, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.close() }) // the one open last
+	var old int
+	var counts string
+	if err := st.db.QueryRow(`SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'
+		AND sql LIKE '%(SELECT at FROM unread_since)%'), (SELECT total || unread || unread7 || unread30 FROM feeds)`).
+		Scan(&old, &counts); err != nil || old != 0 || counts != "1111" {
+		t.Errorf("reopened: %d triggers of the first form, counts %s, %v; want none, 1111", old, counts, err)
+	}
+	if _, err := st.db.Exec(`UPDATE feeds SET unread7 = 99`); err != nil {
+		t.Fatal(err)
+	}
+	st.close()
+	if st, err = openStore(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.QueryRow(`SELECT unread7 FROM feeds`).Scan(&old); err != nil || old != 99 {
+		t.Errorf("opened again: unread7 %d, %v; want 99, not counted anew", old, err)
+	}
+}
+
+// TestMigrateWindows opens a database from 5.2, whose feeds counted the day's window alone: the week's and the
+// month's columns come with their counts and the new triggers, the day's start stays a day ago, and the triggers
+// keep all three from then on.
+func TestMigrateWindows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := strings.Replace(schema, "  unread7    INTEGER NOT NULL DEFAULT 0,    -- in the week's, and\n"+
+		"  unread30   INTEGER NOT NULL DEFAULT 0,    -- in the month's (windows): all four kept by countTriggers\n", "", 1)
+	if strings.Contains(before, "unread7") {
+		t.Fatal("the schema's unread7 and unread30 lines changed; update this test")
+	}
+	now := time.Now().Unix()
+	const day = 24 * 60 * 60
+	if _, err := old.Exec(before+`
+		CREATE TRIGGER feed_counts_insert AFTER INSERT ON items BEGIN
+		  UPDATE feeds SET total = total + 1,
+		    unread = unread + (NEW.read = 0 AND NEW.published > (SELECT at FROM unread_since)) WHERE id = NEW.feed_id;
+		END;
+		CREATE TRIGGER feed_counts_delete AFTER DELETE ON items BEGIN
+		  UPDATE feeds SET total = total - 1,
+		    unread = unread - (OLD.read = 0 AND OLD.published > (SELECT at FROM unread_since)) WHERE id = OLD.feed_id;
+		END;
+		CREATE TRIGGER feed_counts_update AFTER UPDATE OF read, feed_id, published ON items
+		WHEN OLD.read IS NOT NEW.read OR OLD.feed_id IS NOT NEW.feed_id OR OLD.published IS NOT NEW.published BEGIN
+		  UPDATE feeds SET total = total - 1,
+		    unread = unread - (OLD.read = 0 AND OLD.published > (SELECT at FROM unread_since)) WHERE id = OLD.feed_id;
+		  UPDATE feeds SET total = total + 1,
+		    unread = unread + (NEW.read = 0 AND NEW.published > (SELECT at FROM unread_since)) WHERE id = NEW.feed_id;
+		END;
+		INSERT INTO unread_since (at) VALUES (?1 - ?2);
+		INSERT INTO feeds (title, url) VALUES ('A', 'https://example.com/a');
+		INSERT INTO items (feed_id, guid, title, link, summary, image, published, read) VALUES
+		(1, 'a1', '', 'https://example.com/a1', '', '', ?1 - 3600, 0),
+		(1, 'a2', '', 'https://example.com/a2', '', '', ?1 - 3 * ?2, 0),
+		(1, 'a3', '', 'https://example.com/a3', '', '', ?1 - 3 * ?2 - 60, 1),
+		(1, 'a4', '', 'https://example.com/a4', '', '', ?1 - 20 * ?2, 0);
+		PRAGMA user_version = 3`, now, day); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	st, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.close()
+	counts := func() string {
+		var c string
+		st.db.QueryRow(`SELECT total || ' ' || unread || '/' || unread7 || '/' || unread30 FROM feeds`).Scan(&c)
+		return c
+	}
+	var at int64
+	st.db.QueryRow(`SELECT at FROM unread_since`).Scan(&at)
+	if c := counts(); c != "4 1/2/3" || at < now-day || at > time.Now().Unix()-day {
+		t.Errorf("after the upgrade: %s from %d, want 4 1/2/3 from a day ago (%d)", c, at, now-day)
+	}
+	st.markRead(2) // the one of three days ago
+	st.addItems(1, []newItem{{GUID: "a5", Title: "A5", Link: "https://example.com/a5", Published: now - 10*day}})
+	if c := counts(); c != "5 1/1/3" {
+		t.Errorf("after one read and one new: %s, want 5 1/1/3", c)
+	}
+	// A 5.2 tick updates only the day count and the cutoff.
+	if _, err := st.db.Exec(`UPDATE feeds SET unread = 0; UPDATE unread_since SET at = ?`, at+12*day); err != nil {
+		t.Fatal(err)
+	}
+	if c := counts(); c != "5 0/0/2" {
+		t.Errorf("after a 5.2 tick: %s, want 5 0/0/2", c)
 	}
 }
 
@@ -1087,7 +1227,7 @@ func TestSubscriptionIDsNeverReused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := st.removeFeed(2); err != nil { // its folder goes with it
+			if _, err := st.removeFeed(2); err != nil { // its folder goes with it
 				t.Fatal(err)
 			}
 			folder := mustFolder(t, st, "New")
@@ -1126,7 +1266,7 @@ func TestSubscriptionIDsNeverReused(t *testing.T) {
 			if all, unread := pageCounts(t, st, scope{folder: 1}); all != 1 || unread != 1 {
 				t.Errorf("Kept counts %d, %d unread; want 1, 1", all, unread)
 			}
-			if err := st.removeFeed(id); err != nil {
+			if _, err := st.removeFeed(id); err != nil {
 				t.Fatal(err)
 			}
 			st.close()
@@ -1215,6 +1355,129 @@ func TestItemNewLink(t *testing.T) {
 	}
 }
 
+// TestFavoriteKeepsItsArticle checks that a feed can't turn a favorite into another article: a guid it gives to a new
+// one, as a feed that numbers its items by place, leaves the favorite's text and link as they were; a reworded title
+// for the favorite's own link still reaches it.
+func TestFavoriteKeepsItsArticle(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	kept := newItem{GUID: "1", Title: "Kept", Link: "https://example.com/kept", Published: 1}
+	if _, err := st.addItems(fid, []newItem{kept}); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := st.db.QueryRow(`SELECT id FROM items`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.setFavorite(id, true); err != nil {
+		t.Fatal(err)
+	}
+	other := newItem{GUID: "1", Title: "Something else", Link: "https://elsewhere.example/other", Published: 2}
+	if _, err := st.addItems(fid, []newItem{other}); err != nil {
+		t.Fatal(err)
+	}
+	var title, link string
+	if err := st.db.QueryRow(`SELECT title, link FROM items WHERE id = ?`, id).Scan(&title, &link); err != nil ||
+		title != "Kept" || link != kept.Link {
+		t.Errorf("the favorite after its guid went to another article: %q at %q, %v; want Kept at %s", title, link, err,
+			kept.Link)
+	}
+	kept.Title = "Kept, reworded"
+	if _, err := st.addItems(fid, []newItem{kept}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.QueryRow(`SELECT title FROM items WHERE id = ?`, id).Scan(&title); err != nil ||
+		title != kept.Title {
+		t.Errorf("the favorite's own link reworded: %q, %v; want %q", title, err, kept.Title)
+	}
+}
+
+// TestFeedTotalsRead checks Settings' read articles in each window against the items themselves: the month's comes from
+// the feeds' totals less the articles before it, which old favorites and unpruned ones are among.
+func TestFeedTotalsRead(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/feed")
+	now := time.Now().Unix()
+	if err := st.moveUnreadWindow(now - 24*60*60); err != nil {
+		t.Fatal(err)
+	}
+	var items []newItem
+	for k := range 200 { // every 5 hours, back to 41 days ago
+		link := fmt.Sprintf("https://example.com/%d", k)
+		items = append(items, newItem{GUID: link, Title: link, Link: link, Published: now - int64(k)*5*60*60})
+	}
+	if _, err := st.addItems(fid, items); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`UPDATE items SET read = 1 WHERE id % 3 = 0;
+		UPDATE items SET favorite_at = 1 WHERE id % 7 = 0`); err != nil {
+		t.Fatal(err)
+	}
+	for _, wi := range []window{dayWindow, weekWindow, monthWindow} {
+		var want int
+		if err := st.db.QueryRow(`SELECT COUNT(*) FROM items WHERE read = 1 AND published > ` + wi.since()).
+			Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		if tot, err := st.feedTotals(wi); err != nil || tot.Read != want {
+			t.Errorf("%s: %d read, %v; want %d", wi.col(), tot.Read, err, want)
+		}
+	}
+}
+
+// TestReadPoolKeepsConnections checks that the read connections stay open after four reads at once, as a page's
+// images make: one closed would be opened again, with its pragmas, for the next.
+func TestReadPoolKeepsConnections(t *testing.T) {
+	st := newTestStore(t)
+	var conns []*sql.Conn
+	for range 4 {
+		c, err := st.ro.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns = append(conns, c)
+	}
+	for _, c := range conns {
+		c.Close()
+	}
+	if s := st.ro.Stats(); s.MaxIdleClosed > 0 || s.Idle != 4 {
+		t.Errorf("after four reads at once: %d closed, %d open; want none, four", s.MaxIdleClosed, s.Idle)
+	}
+}
+
+// TestFeedKeepsItsNewest checks that a feed keeps its newest maxKept articles, however many it gives, so one that
+// floods can't fill the drive; its favorites and the undated articles it still offers stay as well, as prune leaves
+// them, and its count follows.
+func TestFeedKeepsItsNewest(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	item := func(published int64, undated bool) newItem {
+		link := fmt.Sprintf("https://example.com/%d", published)
+		return newItem{GUID: link, Title: link, Link: link, Published: published, Undated: undated}
+	}
+	first := []newItem{item(1, false), item(2, true), item(3, false), item(4, false), item(5, false)}
+	if _, err := st.addItems(fid, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.setFavorite(1, true); err != nil {
+		t.Fatal(err)
+	}
+	more := []newItem{first[1]} // still offered, undated
+	for p := range int64(maxKept) {
+		more = append(more, item(6+p, false))
+	}
+	if _, err := st.addItems(fid, more); err != nil {
+		t.Fatal(err)
+	}
+	var n, total, oldest int
+	if err := st.db.QueryRow(`SELECT COUNT(*), (SELECT total FROM feeds), (SELECT MIN(published) FROM items
+		WHERE favorite_at = 0 AND seen = 0) FROM items`).Scan(&n, &total, &oldest); err != nil ||
+		n != maxKept+2 || total != n || oldest != 6 {
+		t.Errorf("%d articles kept (count %d), the oldest from %d, %v; want %d (with the favorite and the undated one), "+
+			"from 6", n, total, oldest, err, maxKept+2)
+	}
+}
+
 // TestSkippedItemsUseNoID checks that an item the feed has already, offered again at every check, doesn't use up an
 // id: the next new one gets the next number.
 func TestSkippedItemsUseNoID(t *testing.T) {
@@ -1268,17 +1531,19 @@ func BenchmarkUnreadPage(b *testing.B) {
 	}
 }
 
-// TestUnreadWindow checks the counts against plain SQL as the window moves: an unread item counts while it's
-// published after the window's start, whether it arrives, is opened, marked read with its folder, pruned or its
-// feed removed, before or after a move; a move back, as after the clock was set back, counts again what it takes
-// back in. A device that hides read articles lists exactly the ones counted.
+// TestUnreadWindow checks the counts against plain SQL as the windows move: an unread item counts in a window while
+// it's published after that window's start, whether it arrives, is opened, marked read with its folder, pruned or
+// its feed removed, before or after a move; a move back, as after the clock was set back, counts again what it takes
+// back in. A device that hides read articles lists exactly the ones counted, in each window. Its times are in units
+// of 100 to two days, so the week's window starts 300 before the day's and the month's 1,450 before it.
 func TestUnreadWindow(t *testing.T) {
+	const u = 2 * 24 * 60 * 60 / 100
 	st := newTestStore(t)
 	music := mustFolder(t, st, "Music")
 	a, b := mustFeed(t, st, music, "https://example.com/a"), mustFeed(t, st, sql.NullInt64{}, "https://example.com/b")
 	add := func(fid int64, k int, published int64) {
 		link := fmt.Sprintf("https://example.com/%d", k)
-		if _, err := st.addItems(fid, []newItem{{GUID: link, Title: link, Link: link, Published: published}}); err != nil {
+		if _, err := st.addItems(fid, []newItem{{GUID: link, Title: link, Link: link, Published: published * u}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1291,50 +1556,59 @@ func TestUnreadWindow(t *testing.T) {
 		if err := st.db.QueryRow(`SELECT at FROM unread_since`).Scan(&at); err != nil {
 			t.Fatal(err)
 		}
-		var off, want int
-		st.db.QueryRow(`SELECT COUNT(*) FROM feeds f WHERE unread <>
-			(SELECT COUNT(*) FROM items WHERE feed_id = f.id AND read = 0 AND published > ?)`, at).Scan(&off)
-		st.db.QueryRow(`SELECT COUNT(*) FROM items WHERE read = 0 AND published > ?`, at).Scan(&want)
-		if off > 0 {
-			t.Errorf("%s: the counts of %d feeds are off", stage, off)
-		}
-		if _, unread := pageCounts(t, st, scope{}); unread != want {
-			t.Errorf("%s: All counts %d unread, want %d", stage, unread, want)
-		}
-		cards, err := st.articles(scope{unread: true}, math.MaxInt64, math.MaxInt64, 100)
-		if err != nil || len(cards) != want {
-			t.Errorf("%s: hiding read ones lists %d, %v; want %d", stage, len(cards), err, want)
-		}
-		for _, c := range cards {
-			if c.Read || c.Published <= at {
-				t.Errorf("%s: hiding read ones lists %+v", stage, c)
+		for i, w := range windows {
+			wi := window(i)
+			offset := int64((w.length - unreadWindow) / time.Second) // the start, in SQL: the lowest less offset is a real
+			var off, want int
+			var from float64
+			st.db.QueryRow(`SELECT COUNT(*) FROM feeds f WHERE `+w.col+` <>
+				(SELECT COUNT(*) FROM items WHERE feed_id = f.id AND read = 0 AND published > ?1 - ?2)`, at, offset).Scan(&off)
+			st.db.QueryRow(`SELECT COUNT(*), ?1 - ?2 FROM items WHERE read = 0 AND published > ?1 - ?2`, at, offset).
+				Scan(&want, &from)
+			if off > 0 {
+				t.Errorf("%s, %s: the counts of %d feeds are off", stage, w.col, off)
+			}
+			if _, unread := pageCounts(t, st, scope{window: wi}); unread != want {
+				t.Errorf("%s, %s: All counts %d unread, want %d", stage, w.col, unread, want)
+			}
+			if tot, err := st.feedTotals(wi); err != nil || tot.Unread != want {
+				t.Errorf("%s, %s: Settings counts %d unread, %v; want %d", stage, w.col, tot.Unread, err, want)
+			}
+			cards, err := st.articles(scope{unread: true, window: wi}, math.MaxInt64, math.MaxInt64, 100)
+			if err != nil || len(cards) != want {
+				t.Errorf("%s, %s: hiding read ones lists %d, %v; want %d", stage, w.col, len(cards), err, want)
+			}
+			for _, c := range cards {
+				if c.Read || float64(c.Published) <= from {
+					t.Errorf("%s, %s: hiding read ones lists %+v", stage, w.col, c)
+				}
 			}
 		}
 	}
-	check("all in the window")
-	if err := st.moveUnreadWindow(1950); err != nil {
-		t.Fatal(err)
+	move := func(start int64) {
+		t.Helper()
+		if err := st.moveUnreadWindow(start * u); err != nil {
+			t.Fatal(err)
+		}
 	}
+	check("all in the window")
+	move(1950) // the day's from 1950, the week's from 1650, the month's from 500
 	check("from 1950")
-	add(a, 50, 1400) // arrives outside the window: doesn't count
+	add(a, 50, 1400) // arrives outside the day's and the week's windows: counts in the month's alone
 	add(a, 51, 2950) // inside: counts
 	check("one new outside, one inside")
 	var inside, outside int64
-	st.db.QueryRow(`SELECT id FROM items WHERE published = 2400`).Scan(&inside)
-	st.db.QueryRow(`SELECT id FROM items WHERE published = 1500`).Scan(&outside)
+	st.db.QueryRow(`SELECT id FROM items WHERE published = ?`, 2400*u).Scan(&inside)
+	st.db.QueryRow(`SELECT id FROM items WHERE published = ?`, 1500*u).Scan(&outside)
 	for _, id := range []int64{inside, outside} {
 		if _, err := st.markRead(id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	check("one opened inside the window, one outside")
-	if err := st.moveUnreadWindow(2550); err != nil {
-		t.Fatal(err)
-	}
+	move(2550)
 	check("moved on to 2550")
-	if err := st.moveUnreadWindow(1250); err != nil {
-		t.Fatal(err)
-	}
+	move(1250)
 	check("moved back to 1250, as the clock was set back")
 	maxID, _ := st.maxItemID()
 	add(a, 52, 2990) // after the Feeds page was shown: stays unread
@@ -1342,17 +1616,15 @@ func TestUnreadWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("Music marked read")
-	if err := st.prune(1700); err != nil {
+	if err := st.prune(1700 * u); err != nil {
 		t.Fatal(err)
 	}
 	check("pruned before 1700")
-	if err := st.removeFeed(b); err != nil {
+	if _, err := st.removeFeed(b); err != nil {
 		t.Fatal(err)
 	}
 	check("a feed removed")
-	if err := st.moveUnreadWindow(5000); err != nil {
-		t.Fatal(err)
-	}
+	move(5000)
 	check("nothing left in the window")
 }
 
@@ -1364,7 +1636,7 @@ func TestQuietClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := strings.Replace(schema, "DEFAULT 0,    -- its unread ones in the window (unread_since): both kept by countTriggers\n"+
+	before := strings.Replace(schema, "DEFAULT 0,    -- in the month's (windows): all four kept by countTriggers\n"+
 		"  last_new   INTEGER NOT NULL DEFAULT 0     -- unix time of the last check that added an article, or of the feed's start\n",
 		"DEFAULT 0\n", 1)
 	if strings.Contains(before, "last_new") {
@@ -1428,7 +1700,7 @@ func TestQuietFeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	// "fresh" is a feed just added: its clock starts at its start.
-	rows, err := st.feedList(0)
+	rows, err := st.feedList(0, dayWindow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1439,7 +1711,7 @@ func TestQuietFeeds(t *testing.T) {
 	if !got[quiet] || got[recent] || got[failing] || got[never] || got[fresh] {
 		t.Errorf("quiet feeds: %v (quiet %d, recent %d, failing %d, never answered %d, fresh %d)", got, quiet, recent, failing, never, fresh)
 	}
-	if tot, err := st.feedTotals(); err != nil || tot.Quiet != 1 {
+	if tot, err := st.feedTotals(dayWindow); err != nil || tot.Quiet != 1 {
 		t.Errorf("Settings' count: %+v, %v", tot, err)
 	}
 	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
@@ -1466,13 +1738,13 @@ func TestQuietFeeds(t *testing.T) {
 	if n, err := st.addItems(quiet, []newItem{{GUID: "1", Title: "T", Link: "https://example.com/1", Published: now.Unix()}}); err != nil || n != 0 {
 		t.Fatalf("the same article again: %d, %v", n, err)
 	}
-	if tot, _ := st.feedTotals(); tot.Quiet != 1 {
+	if tot, _ := st.feedTotals(dayWindow); tot.Quiet != 1 {
 		t.Errorf("an article the feed had already started the clock again: %+v", tot)
 	}
 	if _, err := st.addItems(quiet, []newItem{{GUID: "2", Title: "U", Link: "https://example.com/2", Published: now.Unix()}}); err != nil {
 		t.Fatal(err)
 	}
-	if tot, _ := st.feedTotals(); tot.Quiet != 0 {
+	if tot, _ := st.feedTotals(dayWindow); tot.Quiet != 0 {
 		t.Errorf("a new article didn't start the clock again: %+v", tot)
 	}
 }

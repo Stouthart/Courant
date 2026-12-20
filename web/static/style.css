@@ -179,7 +179,7 @@ form { margin: 0; }
   padding: 8px 16px 8px 8px;
 }
 
-.list > a + a, .list > a + .node, .list > .node + a, .list > .node + .node { border-top: 1px solid var(--divider); }
+.list > * + * { border-top: 1px solid var(--divider); }
 
 /* Inside what clips them (the sidebar's folders, a folder on the Feeds page, the tabs' row) or covers them (List
    view's next row), focus rings go inside. */
@@ -407,6 +407,7 @@ h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; 
   position: absolute;
   width: 1px;
   height: 1px;
+  padding: 0;
   overflow: hidden;
   clip-path: inset(50%);
 }
@@ -414,20 +415,7 @@ h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; 
 /* Skip to content: the page's first stop for Tab, seen only while it has the focus, a blue pill over the header's
    start. It goes past the header (and the sidebar) to the page's own content (main), which takes the focus without a
    ring of its own, being no control, the header's height clear of it, so the next Tab is the content's first. */
-.skip:focus {
-  position: fixed;
-  top: var(--top);
-  left: var(--l);
-  z-index: 11;
-  display: inline-flex;
-  align-items: center;
-  height: 40px;
-  padding: 0 18px;
-  border-radius: 20px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 500;
-}
+.skip:focus { position: fixed; top: var(--top); left: var(--l); z-index: 11; }
 
 main { scroll-margin-top: calc(var(--head) + var(--chips)); }
 
@@ -446,7 +434,7 @@ main:focus { outline: none; }
 
 /* The magnifier on the search page, chosen as a segment is (its ring inset, so it keeps its size): a tap closes the
    search, back to the folder it searches. */
-.icon.on { background: var(--chosen); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent-text); }
+.icon.on, .seg.on { background: var(--chosen); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent-text); }
 
 /* The gear while a feed is failing: in the color Settings counts them in, also on hover, so the sign stays. */
 .icon.warn, .icon.warn:hover { color: var(--warning); }
@@ -664,18 +652,30 @@ h1 .parent, input[type="file"]::file-selector-button {
    pointer it shows while the card is hovered, and stays on a favorite; on a touch screen a favorite shows it, as a
    sign only (a tap goes on to the article), other cards don't, and a swipe brings the heart to tap (.swipe, below).
    Favorites itself (.favs) shows no such sign: every card there is one. It's green, Courant's own color, for what you
-   keep, also under the pointer, as the click would make it; Favorites' tab and row are green as well (above). */
-.card .fav {
-  display: none;
+   keep, also under the pointer, as the click would make it; Favorites' tab and row are green as well (above).
+   With the heart, right of it, an envelope (.mail): a new email with the article's title and link. The two show
+   together, under the pointer or while either has the keyboard's focus, and the envelope turns to the accent, as a
+   link; on a card with a picture both show over the picture instead (below); on a touch screen the envelope comes with
+   the swipe's heart. */
+.card .acts {
   float: right;
+  margin-left: 6px; /* from the source line's text */
   position: relative;
   z-index: 1; /* above the card's stretched link, as the source name */
+  display: flex;
+  gap: 18px; /* as far apart as they're wide, as the header's icons are */
+}
+
+.card .acts > * {
+  display: none;
+  position: relative;
   width: 18px;
   height: 18px;
 }
 
-/* The heart is drawn on a layer of its own: a mask on the button itself would hide its focus ring too. */
-.card .fav::before, .card .swipe::before {
+/* The heart and the envelope are drawn on a layer of their own: a mask on the button itself would hide its focus ring
+   too. */
+.card .fav::before, .card .mail::before, .card .swipe > ::before, .card .acts::before {
   content: "";
   display: block;
   width: 100%;
@@ -684,23 +684,60 @@ h1 .parent, input[type="file"]::file-selector-button {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
+.card .mail::before, .card .swipe > a::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H4V8l8 5 8-5v10zm-8-7L4 6h16l-8 5z'/%3E%3C/svg%3E");
+}
+
 .card .fav.on { color: var(--green); }
 
-/* Its 18px drawn, 24px to hit: a near miss would open the article. */
-.card .fav::after { content: ""; position: absolute; inset: -3px; }
+/* Each 18px drawn, 24px to hit: a near miss would open the article. */
+.card .acts > ::after { content: ""; position: absolute; inset: -3px; }
 
-.card .fav.on::before, .card .swipe.on::before {
+.card .fav.on::before, .card .swipe > .on::before, .card .acts::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/%3E%3C/svg%3E");
 }
 
 @media (hover: hover) {
-  .card .fav { display: block; opacity: 0; transition: opacity var(--quick), color var(--quick); }
-  .card:hover .fav, .card .fav:focus-visible, .card .fav.on { opacity: 1; }
+  .card .fav, .card .mail { display: block; opacity: 0; transition: opacity var(--quick), color var(--quick); }
+  .card:is(:hover, :has(.acts :focus-visible)) .acts > *, .card .fav.on { opacity: 1; }
   .card .fav:hover { color: var(--green); }
+  .card .mail:hover { color: var(--accent-text); }
+
+  /* A card with a picture has the two over its top right corner, in white, on a shade along its top while the card is
+     hovered (or one of them has the keyboard's focus); a favorite's heart stays there. The shade is dark in either
+     theme, so they take the dark theme's green and accent. */
+  .grid:not(.rows) .card:has(img) .acts {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    margin: 0;
+    color: #FFFFFF;
+    color-scheme: dark;
+    filter: drop-shadow(0 0 2px rgb(0 0 0 / .5)); /* a favorite's heart also on a light picture, without the shade */
+  }
+
+  .grid:not(.rows) .card:has(img)::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 72px;
+    z-index: 1; /* over the picture, which a filter (dimmed, read) would otherwise lay over it; under the two */
+    background: linear-gradient(rgb(0 0 0 / .5), transparent);
+    opacity: 0;
+    transition: opacity var(--quick);
+    pointer-events: none;
+  }
+
+  .grid:not(.rows) .card:has(img):is(:hover, :has(.acts :focus-visible))::before { opacity: 1; }
 }
 
+/* On a touch screen a favorite's heart rests on its source line as a sign alone, drawn by the row: the swipe's heart
+   is the one to tap, and for the keyboard and a screen reader the only one. */
+.card .acts::before { display: none; width: 18px; height: 18px; color: var(--green); }
+
 @media (hover: none) {
-  .grid:not(.favs) .fav.on { display: block; pointer-events: none; }
+  .card .acts { pointer-events: none; }
+  .grid:not(.favs) .acts:has(.fav.on)::before { display: block; }
 }
 
 /* An article you opened stays: its title grays at once (:visited, no script needed), and from the next load on, its
@@ -758,8 +795,9 @@ h1 .parent, input[type="file"]::file-selector-button {
 }
 
 /* On a touch screen a card, in either view, slides: a swipe to the left brings a heart into view beside it, and a tap
-   on that keeps the article, or takes a favorite out. No script: the card scrolls sideways and snaps to itself or to
-   the heart, on the favorites' wash. A swipe past either end stays in the card, so it doesn't turn the page. */
+   on that keeps the article, or takes a favorite out; with it the envelope, below it on a card, right of it in the
+   list. No script: the card scrolls sideways and snaps to itself or to the two, on the gray of a card without a
+   picture. A swipe past either end stays in the card, so it doesn't turn the page. */
 .card .swipe { display: none; }
 
 @media (hover: none) {
@@ -774,22 +812,28 @@ h1 .parent, input[type="file"]::file-selector-button {
   .card img, .card .text { grid-column: 1; scroll-snap-align: start; }
 
   .card .swipe {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     grid-area: 1 / 2 / 3;
-    place-items: center;
-    background: var(--chosen-green);
-    color: var(--green);
+    background: var(--panel);
     scroll-snap-align: end;
   }
 
-  .card .swipe::before { width: 24px; height: 24px; }
+  /* Each half of the card's height to tap: the heart green, as what you keep, the envelope in the accent, as a link. */
+  .card .swipe > * { flex: 1; display: grid; place-items: center; }
 
-  .card .swipe:focus-visible { outline-offset: -2px; }
+  .card .swipe > button { color: var(--green); }
 
-  /* A row: its picture's column, the rest of the row's width for the text, and the heart past the row's end. The heart
-     is 56px here: a swipe then takes the picture just out of sight, and the text stays whole. */
+  .card .swipe > a { color: var(--accent-text); }
+
+  .card .swipe > ::before { width: 24px; height: 24px; }
+
+  .card .swipe > :focus-visible { outline-offset: -2px; }
+
+  /* A row: its picture's column, the rest of the row's width for the text, and past the row's end the heart and the
+     envelope, 56px each: a swipe then takes the picture out of sight, and the start of the text. */
   .rows .card {
-    grid-template-columns: 60px calc(100% - 60px) 56px;
+    grid-template-columns: 60px calc(100% - 60px) 112px;
     column-gap: 0;
     padding-right: 0;
     scroll-padding-left: 8px;
@@ -801,7 +845,7 @@ h1 .parent, input[type="file"]::file-selector-button {
 
   .rows .card .text { grid-row: 1; padding-right: 16px; scroll-snap-align: none; }
 
-  .rows .card .swipe { grid-area: 1 / 3; align-self: stretch; margin: -8px 0; }
+  .rows .card .swipe { grid-area: 1 / 3; flex-direction: row; align-self: stretch; margin: -8px 0; }
 }
 
 .meta { margin: 0; color: var(--text2); font-size: 13px; }
@@ -898,7 +942,6 @@ h1 .parent, input[type="file"]::file-selector-button {
   font-size: 14px;
 }
 
-.seg.on { background: var(--chosen); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent-text); }
 
 /* A segment the keyboard is on: its ring over the pill beside it. How a pill moves to a new choice is Settings' own
    (settings.css). */
@@ -1186,34 +1229,26 @@ body:has(.sign) { padding-bottom: 0; }
    Settings, whose card then keeps only its title line, and Check failing feeds while feeds fail, and the header's Cards
    or List: View is in Settings), and paired form fields stack. The trail: a feed's, its own name alone, after the app's
    icon. A page its folder tabs name shows Courant alone, in green, with its count where that fits too: the tab says
-   where you are (the page's name is kept for a screen reader). Feeds, Settings and a search show Courant before their
-   own name, as "Courant › Settings", where all of it fits, else their own name alone: the trail is then a line of text
-   that breaks only after the ›, one line high, showing its last line, so Courant never gives way to "C…". */
+   where you are (the page's name is kept for a screen reader). Feeds, Settings and a search show Courant before
+   their own name, as "Courant › Settings", where all of it fits, else their own name alone: the trail is then a line
+   of text that breaks only after the ›, one line high, showing its last line, so Courant never gives way to "C…". */
 @container (max-width: 513.98px) {
   .wide { display: none; }
   h1 .title { margin-left: 0; }
-  .bar:has(.chips) h1:has(> .brand) {
+  h1:has(> .brand) {
     display: block;
     height: 1lh;
     overflow: hidden;
     white-space: normal;
     text-overflow: ellipsis;
   }
-  .bar:has(.chips) h1:has(> .brand) > * { white-space: nowrap; }
-  .bar:has(.chips) h1 > .brand { display: inline; }
+  h1:has(> .brand) > * { white-space: nowrap; }
+  h1 > .brand { display: inline; }
   .bar:has(.chips) h1 > .brand::after { content: " "; font-size: 15px; white-space: normal; } /* the count's 4px */
   .bar:has(.chips) h1 > .brand ~ .count { margin-left: 0; }
   .bar:has(.chips) h1 > .brand ~ .title { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
-  .bar:not(:has(.chips)) h1:has(> .brand) {
-    display: block;
-    height: 1lh;
-    overflow: hidden;
-    align-content: unsafe end;
-    white-space: normal;
-    text-overflow: ellipsis;
-  }
-  .bar:not(:has(.chips)) h1:has(> .brand) > * { white-space: nowrap; }
-  .bar:not(:has(.chips)) h1 > :is(.brand, .sep.phone) { display: inline; }
+  .bar:not(:has(.chips)) h1:has(> .brand) { align-content: unsafe end; }
+  .bar:not(:has(.chips)) h1 > .sep.phone { display: inline; }
   .bar:not(:has(.chips)) h1 > .sep.phone::after { content: " "; white-space: normal; } /* the one break, .25em */
   .section > .head:has(+ .wide):not(:has(~ .inline > form)) { margin-bottom: 0; }
   .pair { grid-template-columns: 1fr; }

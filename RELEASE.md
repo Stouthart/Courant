@@ -1,8 +1,20 @@
-<!-- 5.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 5.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 5.3 - December 2026
+
+- **Unread for:** a new choice in Settings, per browser: an article you haven't opened counts as unread for 1 day, the default and as before, for 7 days or for 30 days, every article Courant keeps. The counts, Settings' totals and, while read articles are hidden, the lists go by it. Each feed keeps its count for all three, so a page still counts nothing; the first start after the upgrade counts them once.
+- **Email an article:** an envelope right of the heart opens a new email with the article's title as the subject and its link as the text. The two show together under the pointer, or with the keyboard's focus on either; on a card with a picture they show over its top right corner, in white, as the top of the picture darkens. On a touch screen the swipe brings it with the heart, both on gray: the heart green, the envelope blue; a favorite's heart beside the source stays a sign, and a tap there opens the article.
+- **Favorites stay what you kept:** a feed that gives a favorite's ID to another article no longer turns the favorite into that one, with its link; a new title or summary for the favorite's own link still comes.
+- **One ID for every item:** a feed whose items all carry the same ID, as the site's address, has each as an article of its own, where only one was kept, taking the others' text in turn.
+- **Backups leave your files alone:** a file of another name in the backups folder, such as an export saved there as `courant-YYYY-MM-DD.opml`, is no longer deleted as the oldest backup.
+- **Bounds on a feed:** feeds are parsed one at a time, and one that lists 10,000 articles or more isn't parsed at all, as empty ones by the hundred thousand took up to 0.9 GB of memory. Each feed keeps its newest 10,000 articles, besides its favorites and the undated ones it still offers, from its next new article on, so one that floods can't fill the drive.
+- **Your devices over IPv6:** an address in the IPv6 network of the machine Courant runs on, one of your devices, is refused as your own, where it passed as the internet's.
+- **Quicker images:** an image, an icon or the logo goes out with the server's own buffer, rather than a new one of up to 32 KB each, and four reads at once keep their database connections, rather than opening two again.
+- **Wording:** a message that gives a reason after a colon ends with a period too, Settings' keys say **Cards or List**, and the open search's button says **Close Search**.
 
 ## 5.2 - December 2026
 
@@ -160,7 +172,7 @@ Highlights per version, newest first.
 
 ## 1.1 - November 2026
 
-- **Favorites:** point at a card and tap its heart to keep the article; the heart fills in green. The heart before **All** lists your favorites, which stay past the 30 days until you take them out. On a touch screen a favorite shows its heart, as a sign. After a tap the page comes back at that card, just below the header.
+- **Favorites:** point at a card and click its heart to keep the article; the heart fills in green. The heart before **All** lists your favorites, which stay past the 30 days until you take them out. On a touch screen a favorite shows its heart, as a sign. After a tap the page comes back at that card, just below the header.
 - **Hide read articles:** a **Read articles** card in Settings, Show or Hide, kept per device. Hidden, they leave All, the folders and the feeds, and the pager counts only the unread ones; an article you open is gone when you come back, and an empty page says **No unread articles.** However many are read, a page finds the unread ones at once. Favorites keeps showing them all.
 - **Mark read on the Feeds page:** each folder there has **Mark N read**, up to the newest article the page knew of, so later ones stay unread. The **Mark all read** button and its switch in Settings are gone, which leaves room in the header.
 - **Settings with totals:** a **Feeds** card shows how many feeds you follow, the unread articles, including folders left out of All, and the failing feeds in red when there are any. From two columns up it leads to **Feeds**, whose heading is now simply **Courant › Feeds**.
