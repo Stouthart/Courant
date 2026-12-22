@@ -1,8 +1,18 @@
-<!-- 5.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 6.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 6.0 - December 2026
+
+- **Saved searches:** the bookmark at the end of the search box keeps a search, the words and folder in the box. Its page lists everything it finds, read articles too, newest first, as the search does, under the search box with its words and folder; the filled bookmark there lets it go again, or, with other words or another folder in the box by then, searches those and keeps it. One limited to a folder has the folder's name at the end of its row. Nothing is counted for them on other pages, so there's no limit to how many you keep.
+- **Saved:** a new card at the bottom of the sidebar holds Favorites and the saved searches, and the Folders card now holds All and the folders. Without the sidebar, the heart's tab makes way for a last tab, Saved, which opens a menu with the same rows; on Favorites and a saved search, the heading says which. ⌃⌥J and K follow the sidebar's order: All, the folders, Favorites, then the saved searches.
+- **Search bar over the results:** without the sidebar too, the search bar heads the results, under the header and its line, on the page's own ground, as beside the sidebar. It was part of the header there, frosted with it, with the header's line below it. The tabs now stay above it, none of them chosen, as the sidebar lights no row, where a search had none and a saved search had them.
+- **Frosted sidebar:** the sidebar scrolls as a whole, its folders passing under its name and Settings, which stay, frosted as the header is.
+- **The envelope before the heart:** on a card the envelope now comes left of the heart, and in the swipe above it on a card and left of it in the list, so the heart is at the end, where a favorite's stays.
+- **One folder box everywhere:** the folder box, in the search bar and on Feeds, has its own chevron and rounded corners in every browser, where Safari drew its own double arrow and corners; on a phone the search bar's is as wide as the folder it shows, so the words get the rest of the line. Where the browser allows it, its list is a small card of rows under it, level with the first card, as the Saved menu is with what's under the tabs, with the chosen folder in blue, instead of the browser's own, which on a phone was far too big.
+- **Shared spacing:** the header's row, a card's title, a note in a card and the sign-in card take the shared gap by name rather than 16px written out. Nothing on screen moves.
 
 ## 5.3 - December 2026
 

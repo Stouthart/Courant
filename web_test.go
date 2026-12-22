@@ -417,20 +417,22 @@ func TestAccessKeys(t *testing.T) {
 	}
 	news := get("/news")
 	older, src := at(news, `href="([^"]+)" accesskey="n"`), at(news, `class="src" href="([^"]+)"`) // a feed's page
-	// The sidebar's keys come first: its name, the folders (K and J as the chips have them), Settings.
-	side := func(jk string) string { return "a>/ f>/favorites " + jk + ",>/settings " }
-	header := "a>/ r> s>/search v> ,>/settings f>/favorites " // the heading's name, Refresh, Search, View, the gear
+	// The sidebar's keys come first: its name, Favorites in the Saved card, Settings. Then the header's: the app's
+	// icon, Refresh, Search, View, the gear, J and K on links of their own, F on one for a phone; the Saved tab's menu
+	// has Favorites' F too.
+	side := "a>/ f>/favorites ,>/settings "
+	header := func(jk string) string { return "a>/ r> s>/search v> ,>/settings " + jk + "f>/favorites " }
 	for path, want := range map[string]string{
-		"/":                         side("k>/music ") + header + "k>/music n>/",
-		"/music":                    side("j>/ k>/news ") + header + "j>/ k>/news",
-		"/news":                     side("j>/music ") + header + "j>/music n>/news",
-		older:                       side("j>/music ") + header + "j>/music p>/news",
-		src:                         side("j>/music ") + header + "j>/music n>" + src,
-		"/favorites":                side("k>/ ") + strings.Replace(header, "r> ", "", 1) + "k>/", // none there
-		"/search?q=t":               side("") + "a>/ r> s>/ v> ,>/settings n>/search",
+		"/":                         side + header("k>/music ") + "f>/favorites n>/",
+		"/music":                    side + header("j>/ k>/news ") + "f>/favorites",
+		"/news":                     side + header("j>/music k>/favorites ") + "f>/favorites n>/news",
+		older:                       side + header("j>/music k>/favorites ") + "f>/favorites p>/news",
+		src:                         side + header("j>/music k>/favorites ") + "f>/favorites n>" + src,
+		"/favorites":                side + strings.Replace(header("j>/news "), "r> ", "", 1) + "f>/favorites", // none there
+		"/search?q=t":               side + "a>/ r> s>/ v> ,>/settings f>/favorites f>/favorites n>/search",
 		"/settings":                 "a>/ f>/favorites ,>/ a>/ ,>/", // the sidebar\'s Settings and a phone\'s gear close it
-		"/feeds":                    side("") + "a>/ ,>/settings",   // the app's icon; without the sidebar Settings' key on a link
-		fmt.Sprintf("/feeds/%d", m): side("") + "a>/ ,>/settings",
+		"/feeds":                    side + "a>/ ,>/settings",       // the app's icon; without the sidebar Settings' key on a link
+		fmt.Sprintf("/feeds/%d", m): side + "a>/ ,>/settings",
 	} {
 		if got := keys(get(path)); got != want {
 			t.Errorf("%s: keys %q, want %q", path, got, want)
@@ -467,7 +469,8 @@ func TestSidebar(t *testing.T) {
 		t.Fatal("no feed link on /news")
 	}
 	for path, want := range map[string]string{
-		"/": "page>/", "/news": "page>/news", "/favorites": "page>/favorites", feed[1]: "page>" + feed[1],
+		"/": "page>/", "/news": "page>/news", "/favorites": "page>/favorites page>/favorites", // in the menu too
+		feed[1]:       "page>" + feed[1],
 		"/search?q=t": "", "/settings": "", "/settings?back=%2Fnews": "", // lit there, but closing: not this page
 		"/feeds": "true>/settings?back=%2Ffeeds",
 	} {
@@ -598,7 +601,7 @@ func TestSidebarFeeds(t *testing.T) {
 		"  z-index: 1;\n  top: 0;",
 		`.pane .note:not(.section > .note), .section > .err[role="alert"] {`,
 		".side .sub .on .t { color: var(--green); }",
-		".side .sub a:hover .t,",
+		".side .sub a:hover .t {",
 		".node > a { padding-right:",
 		".fold:checked ~ .sub { display: block; position: relative; margin-top: -7px; padding-bottom: 8px; }",
 	} {
@@ -1425,9 +1428,9 @@ func TestFavorites(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		return rec
 	}
-	if page := get("/news"); !strings.Contains(page, `<a class="chip heart" href="/favorites"`) ||
+	if page := get("/news"); !strings.Contains(page, `<a class="favorites" href="/favorites"`) ||
 		!strings.Contains(page, fmt.Sprintf(`formaction="/favorites/%d" name="on" value="1"`, old)) {
-		t.Fatal("before: no heart chip, or no heart on the card")
+		t.Fatal("before: no Favorites row, or no heart on the card")
 	}
 	if rec := post("1", "/news?before=5-5"); rec.Code != http.StatusSeeOther ||
 		rec.Header().Get("Location") != fmt.Sprintf("/news?before=5-5#c%d", old) {
@@ -1435,9 +1438,10 @@ func TestFavorites(t *testing.T) {
 	}
 	page := get("/favorites")
 	if !strings.Contains(page, ">Old<") || strings.Contains(page, ">New<") || !strings.Contains(page, "› Favorites</title>") ||
-		!strings.Contains(page, `<a class="chip heart on" aria-current="page" href="/favorites"`) ||
+		!strings.Contains(page, `<a class="favorites on" aria-current="page" href="/favorites"`) ||
+		!strings.Contains(page, `<button class="chip saved on" popovertarget="saved">`) ||
 		strings.Contains(page, `class="chip on"`) || !strings.Contains(page, `class="fav on"`) {
-		t.Error("the Favorites page doesn't list just the favorite, with its chip chosen and a filled heart")
+		t.Error("the Favorites page doesn't list just the favorite, with its row and the Saved tab chosen and a filled heart")
 	}
 	if err := st.prune(3000); err != nil { // both are past the 30 days
 		t.Fatal(err)
@@ -1448,8 +1452,8 @@ func TestFavorites(t *testing.T) {
 	if rec := post("0", "/favorites"); rec.Code != http.StatusSeeOther {
 		t.Fatalf("taking it out: %d", rec.Code)
 	}
-	if page := get("/favorites"); strings.Contains(page, ">Old<") || !strings.Contains(page, `class="chip heart on"`) {
-		t.Error("taken out, it's still a favorite, or the chip went")
+	if page := get("/favorites"); strings.Contains(page, ">Old<") || !strings.Contains(page, `class="chip saved on"`) {
+		t.Error("taken out, it's still a favorite, or the tab went")
 	}
 	if rec := post("2", "/"); rec.Code != http.StatusBadRequest {
 		t.Errorf("on=2: %d, want 400", rec.Code)

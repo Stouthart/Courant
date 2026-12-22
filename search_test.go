@@ -200,7 +200,8 @@ func pageThrough(t *testing.T, st *store, sc scope, want int) {
 	}
 }
 
-// TestSearchPage checks the search page: the bar alone, focused, before any words; the finds as cards, read ones
+// TestSearchPage checks the search page: the bar alone, focused, before any words, under the tabs, none of them
+// chosen (a search isn't one of the lists, as the sidebar has no row lit), the searched folder's neither; the finds as cards, read ones
 // too on a device that hides them; the folder chosen, or all for one that doesn't exist; "No articles match."; the
 // icon starting on the folder it's tapped in; and the pager keeping the words.
 func TestSearchPage(t *testing.T) {
@@ -226,9 +227,10 @@ func TestSearchPage(t *testing.T) {
 	page := get("/search", false)
 	if strings.Count(page, `role="search"`) != 1 ||
 		strings.Count(page, " autofocus>") != 1 || strings.Count(page, `<option value="0">All folders</option>`) != 1 ||
-		strings.Contains(page, `class="chips`) || strings.Contains(page, `class="empty"`) ||
-		!strings.Contains(page, "› Search</title>") {
-		t.Error("the empty search page isn't the bar alone, focused, with All folders")
+		!strings.Contains(page, `<nav class="chips phone"`) || strings.Contains(page, `class="chip on"`) ||
+		strings.Contains(page, `class="chip saved on"`) || strings.Contains(page, `class="empty"`) ||
+		!strings.Contains(page, "› Search</title>") || !strings.Contains(page, `<h1 class="saved">`) {
+		t.Error("the empty search page isn't the bar alone, focused, with All folders, under the tabs, none chosen")
 	}
 	// The search bar occupies the row between the header and the articles at every width.
 	if !regexp.MustCompile(`</header>\n<form class="find seek" method="get" action="/search" role="search">[^§]*?</form>\n<main class="grid" id="main" tabindex="-1">`).
@@ -241,8 +243,9 @@ func TestSearchPage(t *testing.T) {
 		t.Error("searching synth: not both, the read one too, with the words kept and the 2 finds in the heading")
 	}
 	if page := get(fmt.Sprintf("/search?q=synth&folder=%d", music.Int64), false); !strings.Contains(page, ">Synthtopia<") ||
-		strings.Contains(page, ">Synth museum<") || !strings.Contains(page, fmt.Sprintf(`<option value="%d" selected>Music</option>`, music.Int64)) {
-		t.Error("searching synth in Music: not Synthtopia alone, or Music not chosen")
+		strings.Contains(page, ">Synth museum<") || !strings.Contains(page, fmt.Sprintf(`<option value="%d" selected>Music</option>`, music.Int64)) ||
+		strings.Contains(page, `class="chip on"`) {
+		t.Error("searching synth in Music: not Synthtopia alone, or Music not chosen in the box, or its tab chosen")
 	}
 	if page := get("/search?q=synth&folder=999", false); !strings.Contains(page, ">Synth museum<") || strings.Contains(page, " selected>") {
 		t.Error("a folder that doesn't exist doesn't search them all")

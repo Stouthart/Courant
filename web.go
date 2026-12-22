@@ -69,12 +69,17 @@ type page struct {
 	NoFeeds    bool   // not one feed yet: an empty list says where to add the first
 	SiteImages bool   // the browser has its images from the sites, not from Courant (Settings)
 	Search     bool   // the search page; Folder is the folder it searches, 0 for all
-	Query      string // its words, as typed
-	Close      string // where its magnifier closes it to: the folder it searches, or All
+	Query      string // its words, as typed; on a saved search's page, its words, in its search form as on the search's
+	Savable    bool   // the search has words to look for, so the bookmark shows beside them, as on a saved search's
+	Kept       int64  // and the saved search of those words and that folder, which the filled bookmark lets go; 0 for none
+	Saved      int64  // the saved search shown; Folder is the folder it searches, 0 for all
+	Plain      string // and the search of its words and folder, where its bookmark goes once it lets it go
+	Close      string // where its magnifier closes it, or a saved search's page, to: the folder it searches, or All
 	NextChip   string // the chips either side of this page's, for the keys K and J (neighbors); "" for none
 	PrevChip   string
 	Here       string // this page's address, with its cursor, for the hearts on its cards to come back to
 	Folders    []folder
+	Searches   []savedSearch        // the saved searches, A to Z, under Favorites in the Saved card and menu
 	Kids       map[int64][]sideFeed // each folder's feeds, A to Z, under its row in the sidebar
 	Total      int
 	Unread     int
@@ -127,16 +132,32 @@ func (p page) SettingsLink() string {
 	return "/settings?back=" + url.QueryEscape(here)
 }
 
+// Origin is where a saved search opened from this page closes to (its back): this page, or on a search or a saved
+// search, where that one closes to, so going from one to the next still closes to the page the first was opened on.
+func (p page) Origin() string {
+	switch {
+	case p.Search || p.Saved > 0:
+		return p.Close
+	case p.Here != "":
+		return p.Here
+	}
+	return p.Path
+}
+
 // side reads what the sidebar and the chips show, on every page: the folders with their unread counts in the
-// browser's window (Unread for, which it sets on the page) and, under each, its feeds; All's count, and the feeds
-// failing, which turn the way to Settings to the warning color. The feeds come back too, A to Z, with their
-// addresses, which the article pages go on with.
+// browser's window (Unread for, which it sets on the page) and, under each, its feeds; All's count, the saved
+// searches (no count: each would be a search on every page), and the feeds failing, which turn the way to Settings to
+// the warning color. The feeds come back too, A to Z, with their addresses, which the article pages go on with.
 func (w *web) side(p *page, r *http.Request) ([]feedName, map[int64]feedAddr, error) {
 	p.Window = unreadFor(r)
 	fs, names, total, err := w.st.folders(p.Window)
 	if err != nil {
 		return nil, nil, err
 	}
+	if p.Searches, err = w.st.searchList(); err != nil {
+		return nil, nil, err
+	}
+	withSearchSlugs(p.Searches)
 	withSlugs(fs)
 	names = byTitle(names)
 	paths := feedPaths(fs, names)
@@ -195,6 +216,9 @@ func (w *web) routes() http.Handler {
 	mux.HandleFunc("GET /favourites", movedToFavorites) // the address before the US spelling: bookmarks
 	mux.HandleFunc("POST /favourites/{id}", w.favorite) // a heart on a page still open from before it, taken as it is
 	mux.HandleFunc("GET /search", w.index)
+	mux.HandleFunc("GET /search/{saved}", w.index) // a saved search, more specific than a folder's feed
+	mux.HandleFunc("POST /searches", w.saveSearch)
+	mux.HandleFunc("POST /searches/{id}/remove", w.removeSearch)
 	mux.HandleFunc("GET /{slug}", w.index)        // a folder; the fixed paths below are more specific and win
 	mux.HandleFunc("GET /{slug}/{feed}", w.index) // one feed of a folder, or of /all for a feed in none
 	mux.HandleFunc("GET /read/{id}", w.read)
@@ -349,23 +373,19 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	} else if r.URL.Path == "/search" {
 		// Its words and folder in the address, so Back and a bookmark keep them; a folder that's gone, or a number
 		// that isn't one, searches them all.
-		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		if strings.ContainsRune(q, 0) { // FTS5 ends a quoted term at a NUL: "unterminated string"
+		q, ok := searchText(r.URL.Query().Get("q"))
+		if !ok {
 			http.Error(rw, "Bad search.", http.StatusBadRequest)
 			return
-		}
-		if n := 0; len(q) > searchChars { // its first searchChars characters, as the field takes
-			for i := range q {
-				if n == searchChars {
-					q = strings.TrimSpace(q[:i])
-					break
-				}
-				n++
-			}
 		}
 		fid, _ := strconv.ParseInt(r.URL.Query().Get("folder"), 10, 64)
 		if !slices.ContainsFunc(p.Folders, func(f folder) bool { return f.ID == fid }) {
 			fid = 0
+		}
+		for _, x := range p.Searches { // kept already: the filled bookmark lets it go
+			if x.Words == q && x.FolderID == fid {
+				p.Kept = x.ID
+			}
 		}
 		p.Search, p.Query, p.Folder, p.Title, p.Path, p.Close = true, q, fid, "Search", "/search", "/"
 		for _, fo := range p.Folders {
@@ -393,6 +413,39 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			w.render(rw, r, "index", p)
 			return
 		}
+		p.Savable = true
+	} else if s := r.PathValue("saved"); s != "" {
+		// A saved search: what it finds, listed as the search lists it, with its words for a name, under the folder it
+		// searches, if one, as a feed's page is under its folder.
+		want, found := slug(s), false
+		for _, x := range p.Searches {
+			if x.Slug == want {
+				p.Saved, p.Title, p.Path, p.Query, p.Folder, found = x.ID, x.Words, x.Path, x.Words, x.FolderID, true
+				sc.search, sc.folder = ftsQuery(x.Words), x.FolderID
+			}
+		}
+		if !found || sc.search == "" {
+			home(rw, r)
+			return
+		}
+		p.Savable, p.Kept, p.Close = true, p.Saved, "/"
+		for _, fo := range p.Folders {
+			if fo.ID == p.Folder {
+				p.Parent, p.Up, p.Close = fo.Name, "/"+fo.Slug, "/"+fo.Slug
+			}
+		}
+		if r.URL.Path != p.Path { // /search/Helmond → the address as written
+			u := *r.URL
+			u.Path = p.Path
+			http.Redirect(rw, r, u.String(), http.StatusMovedPermanently)
+			return
+		}
+		if r.URL.Query().Has("back") { // the page its row was tapped on (Origin): closing goes back there, as a search's
+			p.Back = back(r)
+			p.Close = p.Back
+			p.Path += "?" + url.Values{"back": {p.Back}}.Encode()
+		}
+		p.Plain = plainSearch(p.Query, p.Folder, p.Back)
 	} else if s := r.PathValue("slug"); s != "" {
 		want, feedSlug := slug(s), r.PathValue("feed")
 		found := want == "all" && feedSlug != "" // /all only holds the feeds in no folder
@@ -427,12 +480,12 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !p.Search { // a search isn't one of the folders: J and K are for the folders' own pages
-		p.NextChip, p.PrevChip = neighbors(p.Folders, p.Folder, p.Favorites)
+	if !p.Search { // a search isn't one of the lists: J and K are for the sidebar's and the chips' own pages
+		p.NextChip, p.PrevChip = neighbors(p.Folders, p.Searches, p.Folder, p.Saved, p.Favorites, p.Origin())
 	}
 	// All's and a folder's heading says how many feeds it has, as its row in the sidebar or its chip has the unread
 	// count: a folder its own, All those whose articles it lists (in no folder, or in one that isn't left out of All).
-	if !p.Search && !p.Favorites && p.Feed == 0 {
+	if !p.Search && !p.Favorites && p.Feed == 0 && p.Saved == 0 {
 		inAll := map[int64]bool{0: true}
 		for _, fo := range p.Folders {
 			inAll[fo.ID] = fo.InAll
@@ -445,8 +498,8 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 	}
 	p.NoFeeds = len(names) == 0
 	// A browser that hides read articles has them left out of every page but Favorites, where nearly all are read,
-	// and a search, which looks for read ones too.
-	sc.unread = !sc.favorites && !p.Search && hideRead(r)
+	// and a search, saved or not, which looks for read ones too.
+	sc.unread = !sc.favorites && sc.search == "" && hideRead(r)
 	p.HideRead, sc.window = sc.unread, p.Window
 	if ids := w.keptOn(rw, r, p.Path); sc.unread { // the ones just opened from here stay, for their hearts
 		sc.kept = ids
@@ -455,7 +508,7 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 		w.fail(rw, err)
 		return
 	}
-	if p.Search { // many finds: walking the newest finds a page sooner than sorting them all (walk)
+	if sc.search != "" { // many finds: walking the newest finds a page sooner than sorting them all (walk)
 		sc.walk = manyFinds(p.Count, names)
 	}
 	if p.Cards, err = w.st.articles(sc, pub, id, pageSize+1); err != nil {
@@ -521,27 +574,35 @@ func manyFinds(finds int, ns []feedName) bool {
 	return finds*finds > 4*all
 }
 
-// neighbors are the addresses of the chips either side of the current one, for the keys K and J, as they sit on the
-// keyboard (J the one to the left): All, then the folders as they line up, the folder of a feed's page counting as its
-// own; from Favorites, before All, All is next. "" past either end.
-func neighbors(fs []folder, id int64, favorites bool) (next, prev string) {
+// neighbors are the addresses of the lists either side of the current one, for the keys K and J, as they sit on the
+// keyboard (J the one to the left), in the sidebar's order, top to bottom: All, the folders, then the Saved card's,
+// Favorites and the saved searches. The folder of a feed's page counts as its own, and a saved search's page (saved)
+// as its own, whatever folder it searches. "" past either end.
+func neighbors(fs []folder, ss []savedSearch, folder, saved int64, favorites bool, back string) (next, prev string) {
+	order := make([]string, 0, 2+len(fs)+len(ss))
+	order = append(order, "/")
 	i := 0 // All's place
-	if favorites {
-		i = -1
-	} else if id > 0 {
-		i = slices.IndexFunc(fs, func(f folder) bool { return f.ID == id }) + 1
-	}
-	at := func(j int) string {
-		if j == 0 {
-			return "/"
+	for _, f := range fs {
+		if f.ID == folder && saved == 0 {
+			i = len(order)
 		}
-		return "/" + fs[j-1].Slug
+		order = append(order, "/"+f.Slug)
 	}
-	if i < len(fs) {
-		next = at(i + 1)
+	if favorites {
+		i = len(order)
+	}
+	order = append(order, "/favorites")
+	for _, x := range ss { // with back (page.Origin), as its row has it, so it closes where the row's would
+		if x.ID == saved {
+			i = len(order)
+		}
+		order = append(order, x.Path+"?"+url.Values{"back": {back}}.Encode())
+	}
+	if i+1 < len(order) {
+		next = order[i+1]
 	}
 	if i > 0 {
-		prev = at(i - 1)
+		prev = order[i-1]
 	}
 	return next, prev
 }
@@ -961,8 +1022,8 @@ func movedToFavorites(rw http.ResponseWriter, r *http.Request) {
 // Favorites' address before the US spelling, which still leads there.
 var reserved = map[string]bool{
 	"all": true, "favorites": true, "favourites": true, "feeds": true, "folders": true, "img": true, "login": true,
-	"logo": true, "logout": true, "read": true, "read-all": true, "refresh": true, "search": true, "settings": true,
-	"setup": true, "static": true,
+	"logo": true, "logout": true, "read": true, "read-all": true, "refresh": true, "search": true, "searches": true,
+	"settings": true, "setup": true, "static": true,
 }
 
 // slug turns a folder name into its address: lower case, words joined by '-', so "Science & Tech" is science-tech.

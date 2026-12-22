@@ -1,26 +1,28 @@
 {{define "index"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<div class="lead">{{template "home"}}<h1>{{template "trail" .}}<span class="title">{{.Title}}</span>{{if .Search}}{{with .Count}}<span class="count">{{num .}} found</span>{{end}}{{else if .FeedCount}}<span class="count">{{num .FeedCount}} {{if eq .FeedCount 1}}feed{{else}}feeds{{end}}</span>{{else}}{{with .Unread}}<span class="count">{{num .}} unread</span>{{end}}{{end}}</h1></div>
+<div class="lead">{{template "home"}}<h1{{if or .Favorites .Saved .Search}} class="saved"{{end}}>{{template "trail" .}}<span class="title">{{.Title}}</span>{{if or .Search .Saved}}{{with .Count}}<span class="count">{{num .}} found</span>{{end}}{{else if .FeedCount}}<span class="count">{{num .FeedCount}} {{if eq .FeedCount 1}}feed{{else}}feeds{{end}}</span>{{else}}{{with .Unread}}<span class="count">{{num .}} unread</span>{{end}}{{end}}</h1></div>
 <div class="actions">
 {{if not .Favorites}}<form method="post" action="/refresh"><input type="hidden" name="back" value="{{.Path}}">{{with .Folder}}<input type="hidden" name="folder" value="{{.}}">{{end}}<button class="icon spin" accesskey="r" title="Refresh · ⌃⌥R" aria-label="Refresh">{{template "i-refresh"}}</button></form>
-{{end}}<div class="capsule">{{if .Search}}<a class="icon on" href="{{.Close}}" accesskey="s" title="Close Search · ⌃⌥S" aria-label="Close Search">{{template "i-search"}}</a>{{else}}<a class="icon" href="/search?{{with .Folder}}folder={{.}}&amp;{{end}}back={{.Here}}" accesskey="s" title="Search · ⌃⌥S" aria-label="Search">{{template "i-search"}}</a>{{end}}
+{{end}}<div class="capsule">{{if or .Search .Saved}}<a class="icon on" href="{{.Close}}" accesskey="s" title="Close Search · ⌃⌥S" aria-label="Close Search">{{template "i-search"}}</a>{{else}}<a class="icon" href="/search?{{with .Query}}q={{.}}&amp;{{end}}{{with .Folder}}folder={{.}}&amp;{{end}}back={{.Here}}" accesskey="s" title="Search · ⌃⌥S" aria-label="Search">{{template "i-search"}}</a>{{end}}
 <form class="wide" method="post" action="/settings/view"><input type="hidden" name="back" value="{{.Here}}"><button class="icon" name="view" value="{{if .List}}cards{{else}}list{{end}}" accesskey="v" title="{{if .List}}Cards{{else}}List{{end}} · ⌃⌥V" aria-label="Show as {{if .List}}cards{{else}}a list{{end}}">{{if .List}}{{template "i-grid"}}{{else}}{{template "i-list"}}{{end}}</button></form></div>
 <a class="icon phone{{if .Failing}} warn{{end}}" href="{{.SettingsLink}}" accesskey="," title="Settings{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥," aria-label="Settings{{with .Failing}}, {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}}">{{template "i-settings"}}</a>
+{{with .PrevChip}}<a class="shortcut" href="{{.}}" accesskey="j" tabindex="-1">Previous</a>{{end}}{{with .NextChip}}<a class="shortcut" href="{{.}}" accesskey="k" tabindex="-1">Next</a>{{end}}<a class="phone shortcut" href="/favorites" accesskey="f" tabindex="-1">Favorites</a>
 </div>
-{{if not .Search}}<nav class="chips phone" aria-label="Folders">
-<a class="chip heart{{if .Favorites}} on{{end}}"{{if .Favorites}} aria-current="page"{{end}} href="/favorites" accesskey="f" title="Favorites · ⌃⌥F" aria-label="Favorites">{{template "i-heart"}}</a>
-<a class="chip{{if and (eq .Folder 0) (not .Favorites)}} on{{end}}"{{if and (eq .Folder 0) (not .Favorites)}} aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/"{{if eq .NextChip "/"}} accesskey="k"{{else if eq .PrevChip "/"}} accesskey="j"{{end}}>All{{with .Total}}<span>{{num .}}</span>{{end}}</a>
-{{range .Folders}}<a class="chip{{if eq .ID $.Folder}} on{{end}}"{{if eq .ID $.Folder}} aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}"{{if eq (printf "/%s" .Slug) $.NextChip}} accesskey="k"{{else if eq (printf "/%s" .Slug) $.PrevChip}} accesskey="j"{{end}}>{{.Name}}{{with .Unread}}<span>{{num .}}</span>{{end}}</a>
-{{end}}</nav>
-{{end}}</div></header>
-{{if .Search}}<form class="find seek" method="get" action="/search" role="search">{{template "find" .}}</form>
+<nav class="chips phone" aria-label="Folders">
+{{$all := and (eq .Folder 0) (not .Favorites) (not .Saved) (not .Search)}}<a class="chip{{if $all}} on{{end}}"{{if $all}} aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/">All{{with .Total}}<span>{{num .}}</span>{{end}}</a>
+{{range .Folders}}{{$on := and (eq .ID $.Folder) (not $.Saved) (not $.Search)}}<a class="chip{{if $on}} on{{end}}"{{if $on}} aria-current="{{if $.Feed}}true{{else}}page{{end}}"{{end}} href="/{{.Slug}}">{{.Name}}{{with .Unread}}<span>{{num .}}</span>{{end}}</a>
+{{end}}<button class="chip saved{{if or .Favorites .Saved}} on{{end}}" popovertarget="saved">Saved{{template "i-expand"}}</button>
+</nav>
+<div class="menu phone" id="saved" popover>{{template "savedlist" .}}</div>
+</div></header>
+{{if or .Search .Saved}}<form class="find seek" method="get" action="/search" role="search">{{template "find" .}}</form>
 {{end}}<main class="grid{{if .List}} rows{{end}}{{if .Favorites}} favs{{end}}" id="main" tabindex="-1">
 {{range .Cards}}{{$mail := .Mail}}<article id="c{{.ID}}" class="card{{if .Read}} read{{end}}">
 {{if .Image}}<img src="{{.Image}}" alt=""{{if not .Eager}} loading="lazy"{{end}} decoding="async">{{end}}
-<div class="text"><h2><a class="open" href="/read/{{.ID}}{{if $.HideRead}}?back={{$.Path}}{{end}}"{{if $.NewTab}} target="_blank" rel="noopener"{{end}}>{{.Title}}</a></h2><p class="meta"><span class="acts"><button class="fav{{if .Favorite}} on{{end}}" form="fav" formaction="/favorites/{{.ID}}" name="on" value="{{if .Favorite}}0{{else}}1{{end}}" aria-label="Favorite {{.Title}}" aria-pressed="{{.Favorite}}" title="{{if .Favorite}}Remove from Favorites{{else}}Add to Favorites{{end}}"></button><a class="mail" href="{{$mail}}" aria-label="Email {{.Title}}" title="Email"></a></span><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
-<div class="swipe"><button{{if .Favorite}} class="on"{{end}} form="fav" formaction="/favorites/{{.ID}}" name="on" value="{{if .Favorite}}0{{else}}1{{end}}" aria-label="Favorite {{.Title}}" aria-pressed="{{.Favorite}}" title="{{if .Favorite}}Remove from Favorites{{else}}Add to Favorites{{end}}"></button><a href="{{$mail}}" aria-label="Email {{.Title}}" title="Email"></a></div>
+<div class="text"><h2><a class="open" href="/read/{{.ID}}{{if $.HideRead}}?back={{$.Path}}{{end}}"{{if $.NewTab}} target="_blank" rel="noopener"{{end}}>{{.Title}}</a></h2><p class="meta"><span class="acts"><a class="mail" href="{{$mail}}" aria-label="Email {{.Title}}" title="Email"></a><button class="fav{{if .Favorite}} on{{end}}" form="fav" formaction="/favorites/{{.ID}}" name="on" value="{{if .Favorite}}0{{else}}1{{end}}" aria-label="Favorite {{.Title}}" aria-pressed="{{.Favorite}}" title="{{if .Favorite}}Remove from Favorites{{else}}Add to Favorites{{end}}"></button></span><a class="src" href="{{.FeedPath}}">{{.Feed}}</a> · {{age .Published}}</p>{{if .Summary}}<p class="sum">{{.Summary}}</p>{{end}}</div>
+<div class="swipe"><a href="{{$mail}}" aria-label="Email {{.Title}}" title="Email"></a><button{{if .Favorite}} class="on"{{end}} form="fav" formaction="/favorites/{{.ID}}" name="on" value="{{if .Favorite}}0{{else}}1{{end}}" aria-label="Favorite {{.Title}}" aria-pressed="{{.Favorite}}" title="{{if .Favorite}}Remove from Favorites{{else}}Add to Favorites{{end}}"></button></div>
 </article>
-{{else}}{{if .Search}}{{with .Query}}<p class="empty">No articles match.</p>{{end}}{{else if and .NoFeeds (not .Favorites)}}<p class="empty">No feeds yet. Add one on the <a class="link" href="/feeds">Feeds page</a>, or import an OPML file there.</p>{{else}}<p class="empty">{{if .HideRead}}No unread articles.{{else}}No articles.{{end}}</p>{{end}}
+{{else}}{{if or .Search .Saved}}{{with .Query}}<p class="empty">No articles match.</p>{{end}}{{else if and .NoFeeds (not .Favorites)}}<p class="empty">No feeds yet. Add one on the <a class="link" href="/feeds">Feeds page</a>, or import an OPML file there.</p>{{else}}<p class="empty">{{if .HideRead}}No unread articles.{{else}}No articles.{{end}}</p>{{end}}
 {{end}}</main>
 <form id="fav" method="post" hidden><input type="hidden" name="back" value="{{.Here}}"></form>
 {{if or .Newer .Older}}<nav class="pager" aria-label="Pages">
@@ -30,10 +32,16 @@
 </nav>{{end}}
 {{template "bottom" .}}{{end}}
 
-{{/* One search form, in the chips' place without a sidebar and over the articles with it. Enter searches. */}}
+{{/* One search form, over the articles, under the header. Enter searches: the form's
+   first button, never seen, is Search, so Enter doesn't press the bookmark. Once it has words to look for, the
+   bookmark at the end of the box, after its clear button, keeps the words and folder in the box, in Saved, and goes to
+   its page; one kept already has it filled, in the accent, and a tap lets it go, back here (after), as a heart does a
+   favorite, or with other words or another folder in the box by then, searches those and keeps it. A saved search's
+   own page has the form too, its bookmark filled, and lets it go to this search of its words. */}}
 {{define "find"}}{{with .Back}}<input type="hidden" name="back" value="{{.}}">{{end}}
-<input type="search" name="q" value="{{.Query}}" maxlength="200" placeholder="Search" aria-label="Search words"{{if not .Query}} autofocus{{end}}>
-<select name="folder" aria-label="Folder"><option value="0">All folders</option>
+<button class="enter" tabindex="-1">Search</button>
+<span class="words"><input type="search" name="q" value="{{.Query}}" maxlength="200" placeholder="Search" aria-label="Search words"{{if not .Query}} autofocus{{end}}>{{if .Savable}}{{with .Kept}}<button class="keep on" formmethod="post" formaction="/searches/{{.}}/remove" name="after" value="{{or $.Plain $.Here}}" aria-label="Save search" aria-pressed="true" title="Remove from Saved">{{template "i-bookmarked"}}</button>{{else}}<button class="keep" formmethod="post" formaction="/searches" aria-label="Save search" aria-pressed="false" title="Add to Saved">{{template "i-bookmark"}}</button>{{end}}{{end}}</span>
+<span class="pick"><select name="folder" aria-label="Folder"><option value="0">All folders</option>
 {{range .Folders}}<option value="{{.ID}}"{{if eq .ID $.Folder}} selected{{end}}>{{.Name}}</option>
-{{end}}</select>
+{{end}}</select>{{template "i-expand"}}</span>
 {{end}}

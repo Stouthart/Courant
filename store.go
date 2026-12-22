@@ -70,7 +70,7 @@ DROP INDEX IF EXISTS items_feed_read;
 CREATE INDEX IF NOT EXISTS feeds_folder ON feeds (folder_id);
 -- Folder names are unique however they're capitalized, so Tech and tech can't both exist.
 CREATE UNIQUE INDEX IF NOT EXISTS folders_name_nocase ON folders (name COLLATE NOCASE);
-`
+` + searchesTable
 
 // itemsTable is the items' columns. AUTOINCREMENT, as an id outlives its item: a page still open elsewhere has it on
 // its cards, and Mark read's watermark is one. A plain INTEGER PRIMARY KEY hands the highest id out again once its

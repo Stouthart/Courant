@@ -18,6 +18,7 @@
   --chosen: light-dark(#E6EEF9, #1D2F38);
   --chosen-green: light-dark(#EAF2EA, #212E27); /* --chosen in green, for Favorites: the green at 10%, 15% */
   --glass: light-dark(#FFFFFFB8, #121314B8); /* --bg at 72%, for the frosted header */
+  --side-glass: light-dark(#FAFAFDB8, #191A1BB8); /* --card at 72%, for the sidebar's frosted head and foot */
   --green: light-dark(#2E7D32, #73C991); /* LDAC Lock's success green; on the name, a wink at the green reader */
   --warning: light-dark(#AD0707, #F48771);
   --gap: 16px;
@@ -90,14 +91,17 @@ form { margin: 0; }
 .pane { grid-column: -2; min-width: 0; } /* the last column, beside the sidebar */
 
 /* The sidebar: the name at the top, the folders, and Settings at the foot; it stays while the pane scrolls, and
-   scrolls on its own when it's longer than the window. Fixed to the window's height, over the grid's first column,
-   which keeps its place. */
+   scrolls on its own when it's longer than the window, as a whole: the folders pass under its head and foot, which
+   stay (sticky), frosted as the header is (below). Fixed to the window's height, over the grid's first column, which
+   keeps its place. */
 .side {
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--side);
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  scroll-padding: var(--head) 0 calc(var(--gap) + 48px + var(--foot)); /* a row the keyboard moves to: clear of both */
   background: var(--card);
   border-right: 1px solid transparent; /* no line: its ground sets it apart; the 1px kept, as --side counts it */
 }
@@ -106,8 +110,12 @@ form { margin: 0; }
    sidebar; under the sidebar's head a line in its own ground, which doesn't show. --head counts the 1px. */
 .side-head, .bar { padding: var(--top) var(--r) 10px var(--pl); border-bottom: 1px solid var(--card); }
 
+/* Above the folders as they pass under it: above the chevrons' own layer (.fold) too. */
+.side-head, .side-foot { position: sticky; z-index: 2; background: var(--card); }
+
 .side-head {
   flex: none;
+  top: 0;
   display: flex;
   align-items: center;
   height: var(--head); /* the header's: 40px icons, 10px under them, the 1px kept below */
@@ -128,9 +136,9 @@ form { margin: 0; }
 
 :root[data-theme="dark"] .mark { top: 1px; }
 
-.side-body { flex: 1; display: flex; flex-direction: column; overflow-y: auto; padding: 0 var(--gap) 0 var(--l); }
+.side-body { flex: 1 0 auto; display: flex; flex-direction: column; padding: 0 var(--gap) 0 var(--l); }
 
-.side-body > * { flex: none; } /* the folders keep their height: the body scrolls, rather than squeeze them */
+.side-body > * { flex: none; } /* the folders keep their height: the sidebar scrolls, rather than squeeze them */
 
 /* The logo, at the foot of the sidebar's folders, just above Settings: the sidebar's full width, a card's, and its
    height its own up to 150px; two gaps from the folders above, as groups stand apart, and two from Settings below
@@ -160,6 +168,10 @@ form { margin: 0; }
   font-size: 15px;
   font-weight: 500;
 }
+
+/* The next list's name (Saved) two gaps below the card before it, as drawn, as groups stand apart, as Deck's Sources:
+   16px between blocks, 32 between groups. */
+.side .list + h2 { margin-top: calc(2 * var(--gap) - 5px); }
 
 /* The folders in one card, on the sidebar's ground with an edge, under hairlines, a row each: its glyph on a 28px
    square, its name, its unread count at the end. The open one has its name in the accent and its square on the
@@ -212,9 +224,12 @@ form { margin: 0; }
 
 .list .n { color: var(--text2); font-size: 13px; font-variant-numeric: tabular-nums; }
 
-.side .on .t { color: var(--accent-text); }
+/* A saved search's folder, at its row's end */
+.list .where { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.side .on .art { background: var(--chosen); color: var(--accent-text); }
+.side .on .t, .menu .on .t { color: var(--accent-text); }
+
+.side .on .art, .menu .on .art { background: var(--chosen); color: var(--accent-text); }
 
 /* A folder with feeds in it, in the sidebar: its row holds the folder's link and, at its end, the chevron that shows
    or hides its feeds. The chevron is a checkbox of its own, with nothing of a checkbox left but its state: it lies over
@@ -275,7 +290,7 @@ form { margin: 0; }
 
 /* Settings at the sidebar's foot: a gap above and below its 48px picture; under its name the version, or the feeds
    failing in the warning color, which says it enough: its gear stays gray. */
-.side-foot { flex: none; position: relative; padding: var(--gap) var(--gap) var(--foot) var(--l); }
+.side-foot { flex: none; bottom: 0; padding: var(--gap) var(--gap) var(--foot) var(--l); }
 
 .side-foot a { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 12px; }
 
@@ -328,6 +343,7 @@ form { margin: 0; }
    header stays readable. Elsewhere it stays solid. */
 @supports (backdrop-filter: blur(1px)) {
   .bar { background: var(--glass); backdrop-filter: blur(20px) saturate(1.8); }
+  .side-head, .side-foot { background: var(--side-glass); backdrop-filter: blur(20px) saturate(1.8); }
 }
 
 .bar .in {
@@ -337,7 +353,7 @@ form { margin: 0; }
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
+  gap: 8px var(--gap);
 }
 
 .lead, .actions { min-height: 40px; } /* the icons' row, also on a page without any, so its line meets the sidebar's */
@@ -402,8 +418,9 @@ h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; 
 
 /* Settings' key (⌃⌥,) on Feeds and a feed's page without the sidebar, whose ✕ goes back, not to Settings: on a
    link seen only when focused. It opens Settings as from any page, and again comes back here. Skip to content as
-   well. */
-.shortcut:not(:focus), .skip:not(:focus) {
+   well, and the search bar's Search (.enter), first in its form for Enter, never seen: one not drawn at all (hidden)
+   would leave Enter to the next button, the bookmark, in Safari. */
+.shortcut:not(:focus), .skip:not(:focus), .enter {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -441,7 +458,7 @@ main:focus { outline: none; }
 
 /* What changes color under the pointer, or when it's switched, changes in a moment, all alike: the names, titles and
    links that turn to the accent with the pictures that dim beside them. */
-.icon, .pill, .chip, .chip::after, .seg, .brand, .t, .art, .card img, .open, .src, .link, .gname, .row .name a,
+.icon, .pill, .chip, .chip::after, .seg, .keep, .brand, .t, .art, .card img, .open, .src, .link, .gname, .row .name a,
 h1 .parent, input[type="file"]::file-selector-button {
   transition-property: color, background-color, box-shadow, filter; /* box-shadow: a chosen icon's ring */
   transition-duration: var(--quick);
@@ -453,7 +470,7 @@ h1 .parent, input[type="file"]::file-selector-button {
    is pointed at, and a folder's name on the Feeds page. The level above in the heading is a link, in the accent too.
    A tab that isn't chosen gets a gray line as well. */
 @media (hover: hover) {
-  .icon:hover, .pill:hover, .chip:not(.on):hover, .seg:hover { color: var(--accent-text); } /* a tab's count: gray */
+  .icon:hover, .pill:hover, .chip:not(.on):hover, .seg:hover, .keep:hover { color: var(--accent-text); } /* a tab's count: gray */
   .chip:not(.on):hover::after { background: color-mix(in srgb, var(--text2) 40%, transparent); }
   input[type="file"]::file-selector-button:hover { color: var(--accent-text); }
   .pill.primary:hover { color: var(--on-accent); filter: brightness(.88); }
@@ -494,19 +511,42 @@ h1 .parent, input[type="file"]::file-selector-button {
   font-weight: 500;
 }
 
-/* The search page's bar, without the sidebar under the header's row in the tabs' place, and 16px taller than they are,
-   as its fields need room above them (--chips counts it): the words, a gap as between cards, and the folder dropdown
-   as wide as a card of the row (--of: the cards across, three at least; half on a phone), so it stands over the last
-   card; the words have the rest. Enter searches. */
+/* The search bar: the words, a gap as between cards, and the folder dropdown
+   as wide as a card of the row (--of: the cards across, three at least), so it stands over the last card, and on a
+   phone as wide as the folder it shows; the words have the rest. Enter searches. */
 .find { --of: max(var(--n), 3); display: flex; gap: var(--gap); }
 
 .find input[type="search"] { flex: 1 1 0; min-width: 0; appearance: none; } /* over the fields' 100% */
 
-.find select { flex: 0 0 calc((100% - (var(--of) - 1) * var(--gap)) / var(--of)); }
+.find .pick { flex: 0 0 calc((100% - (var(--of) - 1) * var(--gap)) / var(--of)); }
 
-/* With the sidebar, the articles' first row instead, as wide as they are, the header staying one row: it stays under
-   the header as they scroll on beneath it, on the page's own ground, a gap above it as above the first row of cards
-   and one below. */
+/* The bookmark at the end of the words' box, after the browser's clear button, which the box's room on the right
+   keeps clear of it: gray, the outline of one to save the search, filled in the accent once it's saved, which lets it
+   go. A saved search's own page has it too, filled. */
+.words { position: relative; display: flex; flex: 1 1 0; min-width: 0; }
+
+.words:has(.keep) input { padding-right: 44px; }
+
+.keep {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  border-radius: 12px; /* the box's, for its focus ring */
+  color: var(--text2);
+}
+
+.keep .i { width: 20px; height: 20px; }
+
+.keep.on { color: var(--accent-text); }
+
+/* The search bar's row heads the articles, with or without the sidebar: under the header and its line (on a phone
+   under the tabs too, on a saved search's page), as wide as the articles, it stays under the header as they scroll on
+   beneath it, on the page's own ground, a gap above it as above the first row of cards and one below, which the
+   articles under it then go without. */
 .seek {
   position: sticky;
   top: var(--head);
@@ -518,6 +558,12 @@ h1 .parent, input[type="file"]::file-selector-button {
 }
 
 .seek:has(+ .rows) { max-width: calc(var(--rw) + var(--pl) + var(--r)); --of: 3; } /* over the List view, as wide */
+
+/* The articles under it go without their gap above, which the bar's row has; Skip to content counts it, so their first
+   row lands under the bar, not behind it. */
+.seek + .grid { padding-top: 0; scroll-margin-top: calc(var(--head) + var(--chips) + var(--gap)); }
+
+.app:has(.seek) { --chips: calc(40px + var(--gap)); } /* the search bar's row: a jump lands below it */
 
 /* Without the sidebar the folders are tabs (the chips, by their class): plain names with a line under the chosen one,
    so where you are doesn't look like the header's round buttons, which do something. Their row scrolls sideways, from
@@ -540,6 +586,18 @@ h1 .parent, input[type="file"]::file-selector-button {
 
 .chip span { color: var(--text2); } /* its count: gray, also on the chosen one */
 
+/* The Saved tab's chevron: small, gray as a count, turned over while its menu is open. */
+.chip .i { width: 16px; height: 16px; color: var(--text2); }
+
+/* The Saved tab while its menu is open: its name in the text's color and its line gray, as under the pointer, also
+   where it's the chosen tab, whose line is otherwise blue; the pointer's look goes, so nothing on it changes as the
+   menu takes the pointer. */
+body:has(#saved:popover-open) .chip.saved { color: var(--text); }
+
+body:has(#saved:popover-open) .chip.saved::after { background: color-mix(in srgb, var(--text2) 40%, transparent); }
+
+body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
+
 /* The line at a tab's foot, as wide as what's above it: in the accent under the chosen one, and gray under one that's
    pointed at (with the hover rules). */
 .chip::after { content: ""; position: absolute; inset: auto 10px 0; height: 3px; border-radius: 3px; }
@@ -559,25 +617,47 @@ h1 .parent, input[type="file"]::file-selector-button {
   @keyframes unsnap { to { scroll-snap-align: none; } }
 }
 
-/* Favorites, the heart before All: a tab with an icon in place of a name, under the app's icon, an outline also while
-   chosen, when it's green (below). */
-.chip.heart { width: 40px; padding-inline: 0; justify-content: center; }
+/* The Saved tab's menu: the Saved card's rows (savedlist), as the sidebar has them, in a card of their own on the
+   sidebar's ground: the browser's popover, no script, over the page, so the tabs' row, which scrolls, doesn't clip it.
+   It drops from the tab at once, as a menu does: no fade, and the page stays as it is around it (a tap beside it
+   closes it, and goes no further). A card wide at most, its right edge under the tab's, never closer to the screen's
+   edges than the page's sides (--l, --r), so a tab the row shows half of has it on the screen too; where the browser
+   can't place it by the tab (anchor positioning), in the middle of the screen. */
+.menu {
+  width: min(var(--tile), 100% - var(--l) - var(--r));
+  max-height: calc(100% - 2 * var(--gap));
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+}
 
-.chip.heart::after { inset-inline: 9px; } /* as wide as the heart */
+@supports (anchor-name: --a) {
+  .chip.saved { anchor-name: --saved; }
+  .menu {
+    inset: auto;
+    top: calc(anchor(--saved bottom) + 1px + var(--gap)); /* a gap under the header's line (1px), under the tab:
+                                                             level with what comes first under it, as the folder
+                                                             list under its box */
+    right: clamp(var(--r), anchor(--saved right), 100% - var(--l) - min(var(--tile), 100% - var(--l) - var(--r)));
+    bottom: var(--foot); /* as low as it may go: its own height, up to there, where its rows scroll */
+    height: auto;
+    max-height: fit-content;
+    margin: 0;
+  }
+}
 
-/* Favorites in green, as the hearts are, where another's are in the accent: chosen (its name, its square and wash in
-   the sidebar; its tab's heart and line) and under the pointer (its name in the sidebar, its tab's heart); otherwise
-   as any. */
-.side .favorites.on .t { color: var(--green); }
+/* Favorites in green, as the hearts are, where another's are in the accent: chosen (its name, its square and wash) and
+   under the pointer (its name); otherwise as any. */
+.side .favorites.on .t, .menu .favorites.on .t { color: var(--green); }
 
-.side .favorites.on .art { background: var(--chosen-green); color: var(--green); }
-
-.chip.heart.on { color: var(--green); }
-
-.chip.heart.on::after { background: var(--green); }
+.side .favorites.on .art, .menu .favorites.on .art { background: var(--chosen-green); color: var(--green); }
 
 @media (hover: hover) {
-  .side .favorites:hover .t, .side .sub a:hover .t, .chip.heart:hover { color: var(--green); }
+  .side .favorites:hover .t, .menu .favorites:hover .t, .side .sub a:hover .t { color: var(--green); }
 }
 
 /* Cards: as many whole ones as fit beside the sidebar, six at most, each a card's width (--tile), centered; without
@@ -653,7 +733,7 @@ h1 .parent, input[type="file"]::file-selector-button {
    sign only (a tap goes on to the article), other cards don't, and a swipe brings the heart to tap (.swipe, below).
    Favorites itself (.favs) shows no such sign: every card there is one. It's green, Courant's own color, for what you
    keep, also under the pointer, as the click would make it; Favorites' tab and row are green as well (above).
-   With the heart, right of it, an envelope (.mail): a new email with the article's title and link. The two show
+   Before the heart, left of it, an envelope (.mail): a new email with the article's title and link. The two show
    together, under the pointer or while either has the keyboard's focus, and the envelope turns to the accent, as a
    link; on a card with a picture both show over the picture instead (below); on a touch screen the envelope comes with
    the swipe's heart. */
@@ -795,7 +875,7 @@ h1 .parent, input[type="file"]::file-selector-button {
 }
 
 /* On a touch screen a card, in either view, slides: a swipe to the left brings a heart into view beside it, and a tap
-   on that keeps the article, or takes a favorite out; with it the envelope, below it on a card, right of it in the
+   on that keeps the article, or takes a favorite out; with it the envelope, above it on a card, left of it in the
    list. No script: the card scrolls sideways and snaps to itself or to the two, on the gray of a card without a
    picture. A swipe past either end stays in the card, so it doesn't turn the page. */
 .card .swipe { display: none; }
@@ -830,8 +910,8 @@ h1 .parent, input[type="file"]::file-selector-button {
 
   .card .swipe > :focus-visible { outline-offset: -2px; }
 
-  /* A row: its picture's column, the rest of the row's width for the text, and past the row's end the heart and the
-     envelope, 56px each: a swipe then takes the picture out of sight, and the start of the text. */
+  /* A row: its picture's column, the rest of the row's width for the text, and past the row's end the envelope and the
+     heart, 56px each: a swipe then takes the picture out of sight, and the start of the text. */
   .rows .card {
     grid-template-columns: 60px calc(100% - 60px) 112px;
     column-gap: 0;
@@ -909,10 +989,10 @@ h1 .parent, input[type="file"]::file-selector-button {
 }
 
 /* A card's title, as the sidebar's list names. */
-.section h2 { margin: 0 0 16px; line-height: 20px; font-size: 15px; font-weight: 500; }
+.section h2 { margin: 0 0 var(--gap); line-height: 20px; font-size: 15px; font-weight: 500; }
 
 /* A card title with its numbers beside it, as a folder's on the feeds page: the failing in red, then the rest. */
-.section > .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 16px; }
+.section > .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 var(--gap); }
 
 .section > .head h2 { margin: 0; }
 
@@ -970,6 +1050,59 @@ input[type="text"], input[type="search"], input[type="password"], select {
   background: var(--panel);
   color: var(--text);
   font: inherit;
+}
+
+/* A dropdown (.pick): the browser's own drawing off, as Safari's puts its double arrow and 5px corners on the box, and
+   the Saved tab's chevron at its end instead, where the words' box has its bookmark: 20px, gray, centered in the last
+   44px, which a click goes through to the box. The list it opens stays the system's own. */
+.pick { position: relative; display: block; min-width: 0; }
+
+.pick select { appearance: none; padding-right: 44px; }
+
+.pick .i {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  width: 20px;
+  height: 20px;
+  color: var(--text2);
+  pointer-events: none;
+}
+
+/* Where the browser lets a page draw a dropdown's list (base-select), it's the Saved tab's menu instead of the system's
+   own, which on a phone is far bigger than a few folders need: a card of rows under hairlines, as wide as the box at
+   least, just under it, its right edge with the box's; the chosen one's name in the accent, as the menu's chosen row.
+   The box keeps its look; its chevron turns over while the list is open, as the Saved tab's. Elsewhere the system's
+   list stays. */
+@supports (appearance: base-select) {
+  .pick select, .pick select::picker(select) { appearance: base-select; }
+
+  .pick select { align-items: center; } /* its name in the middle, as the system's box has it */
+
+  .pick select::picker-icon { display: none; }
+
+  .pick select::picker(select) {
+    position-area: block-end span-inline-start;
+    margin: var(--gap) 0; /* a gap under the box, level with the first card, as the Saved menu is a gap under the
+                             header; and a gap from the screen's foot, where it scrolls */
+    padding: 0;
+    border: 1px solid var(--divider);
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--text);
+  }
+
+  .pick option { padding: 11px 14px; background: none; } /* the box's name's start; 44px, as the menu's rows */
+
+  .pick option + option { border-top: 1px solid var(--divider); }
+
+  .pick option::checkmark { display: none; }
+
+  .pick option:checked { color: var(--accent-text); }
+
+  .pick option:focus-visible { outline-offset: -2px; }
+
+  .pick:has(select:open) .i { rotate: 180deg; }
 }
 
 input::placeholder { color: var(--text2); } /* Safari's own gray is 2:1 on the panel's, and it's their only label */
@@ -1134,7 +1267,7 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 @keyframes note-away { to { opacity: 0; visibility: hidden; display: none; } }
 
 /* In a card (what an import did, on the Feeds page): its text alone, in line with the card's own, above the rest. */
-.section > .note { margin-bottom: 16px; padding: 0; border: 0; }
+.section > .note { margin-bottom: var(--gap); padding: 0; border: 0; }
 
 /* Signing in and setting up: a page of one card, centered, on the page's ground as the cards of Settings are: the app's
    icon and name, the fields, one blue button. No sidebar, no header, no script. */
@@ -1152,7 +1285,7 @@ body:has(.sign) { padding-bottom: 0; }
   width: min(380px, 100%);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--gap);
   padding: 24px;
   border-radius: 12px;
   background: var(--card);
@@ -1192,8 +1325,6 @@ body:has(.sign) { padding-bottom: 0; }
 @container (min-width: 1029px) {
   .phone { display: none; }
   h1 > .phone + .phone + * { margin-left: 0; }
-  .app:has(.seek) { --chips: calc(40px + var(--gap)); } /* the search bar's row: a jump lands below it */
-  .seek + .grid { padding-top: 0; } /* the bar's row has the gap above the articles; hidden, it has none */
 }
 
 /* On a phone, a tablet and a narrower window: no sidebar, below 1029px, where two cards and the sidebar no longer
@@ -1207,19 +1338,11 @@ body:has(.sign) { padding-bottom: 0; }
     --rw: 100cqw; /* the List view, Settings and Feeds fill the width too */
     --chips: 34px; /* the tabs' 44px, less the header's 10px under its row, which they go without */
   }
-  .app:has(.seek) { --chips: 50px; } /* the search bar's row and its 10px */
+  .app:has(.chips):has(.seek) { --chips: calc(34px + 40px + var(--gap)); } /* a saved search's: the tabs, its bar's row */
   .bar:has(.chips) { padding-bottom: 0; }
   .side, .desk { display: none; } /* .desk: only with the sidebar, as the back arrows: a phone has the app's icon */
   .edge { background-color: var(--bg); } /* the header's, without the sidebar */
-  .bar:has(+ .seek) { border-bottom: 0; }
-  .seek {
-    top: calc(var(--head) - 1px);
-    padding: 0 var(--r) 10px var(--pl);
-    border-bottom: 1px solid var(--head-line);
-  }
-  @supports (backdrop-filter: blur(1px)) {
-    .seek { background: var(--glass); backdrop-filter: blur(20px) saturate(1.8); }
-  }
+  .bar:has(.chips) + .seek { top: calc(var(--head) + 34px); } /* a saved search's page: under its tabs */
 }
 
 @container (min-width: 514px) and (max-width: 845.98px) { .app { --n: 2; } }
@@ -1229,28 +1352,34 @@ body:has(.sign) { padding-bottom: 0; }
    Settings, whose card then keeps only its title line, and Check failing feeds while feeds fail, and the header's Cards
    or List: View is in Settings), and paired form fields stack. The trail: a feed's, its own name alone, after the app's
    icon. A page its folder tabs name shows Courant alone, in green, with its count where that fits too: the tab says
-   where you are (the page's name is kept for a screen reader). Feeds, Settings and a search show Courant before
-   their own name, as "Courant › Settings", where all of it fits, else their own name alone: the trail is then a line
-   of text that breaks only after the ›, one line high, showing its last line, so Courant never gives way to "C…". */
+   where you are (the page's name is kept for a screen reader). Feeds and Settings show Courant before their own
+   name, as "Courant › Settings", where all of it fits, else their own name alone: the trail is then a line of text
+   that breaks only after the ›, one line high, showing its last line, so Courant never gives way to "C…".
+   Favorites, a saved search and a search (h1.saved), where no tab says which (Saved doesn't; on a search none is
+   chosen), show their own name before its count, as a feed's page does: the name gives way to …, the count stays
+   whole. */
 @container (max-width: 513.98px) {
   .wide { display: none; }
   h1 .title { margin-left: 0; }
-  h1:has(> .brand) {
+  h1:not(.saved):has(> .brand) {
     display: block;
     height: 1lh;
     overflow: hidden;
     white-space: normal;
     text-overflow: ellipsis;
   }
-  h1:has(> .brand) > * { white-space: nowrap; }
-  h1 > .brand { display: inline; }
-  .bar:has(.chips) h1 > .brand::after { content: " "; font-size: 15px; white-space: normal; } /* the count's 4px */
-  .bar:has(.chips) h1 > .brand ~ .count { margin-left: 0; }
-  .bar:has(.chips) h1 > .brand ~ .title { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  h1:not(.saved):has(> .brand) > * { white-space: nowrap; }
+  h1:not(.saved) > .brand { display: inline; }
+  .bar:has(.chips) h1:not(.saved) > .brand::after { content: " "; font-size: 15px; white-space: normal; } /* the count's 4px */
+  .bar:has(.chips) h1:not(.saved) > .brand ~ .count { margin-left: 0; }
+  .bar:has(.chips) h1:not(.saved) > .brand ~ .title { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
   .bar:not(:has(.chips)) h1:has(> .brand) { align-content: unsafe end; }
   .bar:not(:has(.chips)) h1 > .sep.phone { display: inline; }
   .bar:not(:has(.chips)) h1 > .sep.phone::after { content: " "; white-space: normal; } /* the one break, .25em */
   .section > .head:has(+ .wide):not(:has(~ .inline > form)) { margin-bottom: 0; }
   .pair { grid-template-columns: 1fr; }
-  .find { --of: 2; } /* over one card, a third would cut the folders' names: half */
+  /* The folder's box as wide as the folder it shows and its chevron, half the bar at most; a browser that can't fit
+     a field to its text makes it as wide as the longest folder. */
+  .find .pick { flex: 0 1 auto; max-width: calc((100% - var(--gap)) / 2); }
+  .find select { field-sizing: content; }
 }
