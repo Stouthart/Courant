@@ -97,8 +97,8 @@ func groupKey(folderID int64) string {
 }
 
 // pageHere is a feeds page's own address, for Settings to come back to (SettingsLink): its path and query, as the
-// open folder, less the one-time note (msg, n, skipped, nolink), which would show again; after a post (an error shown on the page), its
-// path alone, as the post's own address is no page.
+// open folder, less the one-time note (msg, n, skipped, nolink), which would show again; after a post (an error
+// shown on the page), its path alone, as the post's own address is no page.
 func pageHere(r *http.Request, path string) string {
 	if r.Method != http.MethodGet || r.URL.Path != path {
 		return path
@@ -185,7 +185,7 @@ func (w *web) feeds(rw http.ResponseWriter, r *http.Request) {
 }
 
 // errNoFolder is a form naming a folder that was removed after the form was shown.
-var errNoFolder = errors.New("That folder isn't there any more; choose another.")
+var errNoFolder = errors.New("That folder isn't there anymore; choose another.")
 
 // folderOf turns the form's folder fields into a folder id: a new name wins over the list's choice; 0 is none.
 func (w *web) folderOf(r *http.Request) (sql.NullInt64, error) {
@@ -501,7 +501,7 @@ func (w *web) upload(rw http.ResponseWriter, r *http.Request, field, what string
 	r.Body = http.MaxBytesReader(rw, r.Body, maxImport+(64<<10))
 	file, _, err := r.FormFile(field)
 	if err != nil {
-		if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			refuse("That file is too large (over 2 MB).")
 		} else {
 			refuse("Choose " + what + " to import.")
@@ -550,7 +550,7 @@ func (w *web) importFeeds(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, err := readOPML(w.st, bytes.NewReader(file), maxFeeds)
-	if bad := (badFile{}); errors.As(err, &bad) {
+	if _, bad := errors.AsType[badFile](err); bad {
 		w.refuse(rw, r, "That file isn't OPML: "+err.Error()+".")
 		return
 	} else if errors.Is(err, errTooMany) {
@@ -588,7 +588,7 @@ func (w *web) importFavorites(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, skipped, nolink, err := readFavorites(w.st, bytes.NewReader(file), time.Now())
-	if bad := (badFile{}); errors.As(err, &bad) {
+	if _, bad := errors.AsType[badFile](err); bad {
 		w.refuse(rw, r, "That file isn't RSS: "+err.Error()+".")
 		return
 	} else if errors.Is(err, errTooMany) {

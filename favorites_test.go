@@ -224,7 +224,7 @@ func TestFavoritesFile(t *testing.T) {
 		``,
 	} {
 		added, noFeed, noLink, err := readFavorites(st, strings.NewReader(doc), now)
-		if bad := (badFile{}); added+noFeed+noLink != 0 || !errors.As(err, &bad) {
+		if _, bad := errors.AsType[badFile](err); added+noFeed+noLink != 0 || !bad {
 			t.Errorf("%.40q…: %d added, %d and %d skipped, %v; want none, and a bad file", doc, added, noFeed, noLink, err)
 		}
 	}
@@ -265,7 +265,7 @@ func TestFavoritesFile(t *testing.T) {
 
 	st.db.Close()
 	_, _, _, err := readFavorites(st, strings.NewReader(`<rss><channel>`+item+`</channel></rss>`), now)
-	if bad := (badFile{}); err == nil || errors.As(err, &bad) {
+	if _, bad := errors.AsType[badFile](err); err == nil || bad {
 		t.Errorf("with the database closed: %v; want an error that isn't the file's", err)
 	}
 }

@@ -7,10 +7,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-// gzipped compresses text answers for browsers that accept gzip: an article page goes from 56 to 17 kB, the feeds
-// page from 68 to 8. Bitmaps, redirects, errors and range requests pass through as they are; an SVG logo is text.
+// gzipped compresses text answers for browsers that accept gzip, a page to about a tenth of its size. Bitmaps,
+// redirects, errors and range requests pass through as they are; an SVG logo is text.
 func gzipped(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Add("Vary", "Accept-Encoding")
@@ -85,13 +86,19 @@ func (g *gzipWriter) Write(b []byte) (int, error) {
 }
 
 // ReadFrom hands what isn't compressed, such as an image's file, on to the connection's own ReadFrom, which copies
-// with net/http's pooled buffer rather than a new one of up to 32 kB.
+// with net/http's pooled buffer, over HTTP/1.1; HTTP/2 has none, so a buffer of copyBufs does, rather than a new one
+// of 32 kB for each answer.
 func (g *gzipWriter) ReadFrom(src io.Reader) (int64, error) {
 	if rf, ok := g.ResponseWriter.(io.ReaderFrom); ok && g.decided && g.gz == nil {
 		return rf.ReadFrom(src)
 	}
-	return io.Copy(struct{ io.Writer }{g}, src)
+	buf := copyBufs.Get().(*[64 << 10]byte)
+	defer copyBufs.Put(buf)
+	return io.CopyBuffer(struct{ io.Writer }{g}, src, buf[:])
 }
+
+// copyBufs are the buffers ReadFrom copies with where the connection can't (HTTP/2), kept for the next answer.
+var copyBufs = sync.Pool{New: func() any { return new([64 << 10]byte) }}
 
 func (g *gzipWriter) close() {
 	if g.gz != nil {

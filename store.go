@@ -138,7 +138,7 @@ type card struct {
 	Published int64
 	Read      bool
 	Favorite  bool // one of the favorites
-	Eager     bool // the page's first image, without loading="lazy" (set by the web side)
+	Eager     bool // one of the page's first images, without loading="lazy" (set by the web side)
 }
 
 // window is how long an unread article counts after it was published, and is listed while read ones are hidden: each
@@ -777,7 +777,7 @@ func (s *store) removeFeed(id int64) (int64, error) {
 	return folder.Int64, s.dropIfEmpty(folder)
 }
 
-// dropIfEmpty deletes a folder no feed is in any more: a folder exists for its feeds.
+// dropIfEmpty deletes a folder no feed is in anymore: a folder exists for its feeds.
 func (s *store) dropIfEmpty(folder sql.NullInt64) error {
 	if !folder.Valid {
 		return nil
@@ -830,8 +830,8 @@ func (s *store) removeFolder(id int64) (bool, error) {
 
 // isUnique tells whether an error is SQLite's UNIQUE constraint: a URL or folder name that's taken.
 func isUnique(err error) bool {
-	var se *sqlite.Error
-	return errors.As(err, &se) && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+	se, ok := errors.AsType[*sqlite.Error](err)
+	return ok && se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
 
 // dueFeeds are the feeds due by now, of folder or every folder for 0: only the working ones with working, only the

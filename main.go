@@ -15,13 +15,15 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the time zones, in every build: OpenWrt has none, and without them TZ falls back to UTC, unsaid
 )
 
 // version is Courant's version, shown in Settings and sent in the User-Agent.
-const version = "6.0"
+const version = "6.1"
 
 func main() {
 	if runCommand(os.Args[1:]) { // courant passwd
@@ -34,7 +36,7 @@ func main() {
 	cert := flag.String("cert", "", "TLS certificate `file` (PEM); plain HTTP without it")
 	key := flag.String("key", "", "TLS private key `file` (PEM)")
 	opml := flag.String("import", "", "import feeds from an OPML `file`, then exit")
-	delay := flag.Duration("delay", 30*time.Second, "wait before the first refresh, so the clock can sync after a boot")
+	delay := flag.Duration("delay", 30*time.Second, "wait before the first refresh after a boot, so the clock can sync")
 	backupDir := flag.String("backups", "",
 		"`folder` for dated OPML backups of the feed list (default: backups next to the database)")
 	images := flag.String("images", imageLimit,
@@ -72,7 +74,7 @@ func main() {
 
 	f := newFetcher(ctx, st)
 	f.bk = bk
-	go f.run(*delay)
+	go f.run(startWait(*delay, uptime))
 	w := newWeb(st, f, bk)
 	// The login: Courant is closed to everyone until a password is set (setup.go), whose hash is kept in a file of its own.
 	w.auth = newAuth(cmp.Or(*passwordFile, filepath.Join(filepath.Dir(*dbPath), "password")), st)
@@ -156,4 +158,31 @@ func main() {
 	if w.img != nil {
 		w.img.stop()
 	}
+}
+
+// bootWindow is how long after a boot a start counts as one at the boot, when the clock may not be synced yet.
+const bootWindow = 5 * time.Minute
+
+// startWait is how long to wait before the first check of the feeds: delay after a boot, or when it can't tell
+// (uptime, how long the machine has been up), and nothing at a restart later on, as after an update.
+func startWait(delay time.Duration, uptime func() (time.Duration, bool)) time.Duration {
+	if up, ok := uptime(); ok && up >= bootWindow {
+		return 0
+	}
+	return delay
+}
+
+// uptime is how long the machine has been up, from Linux's /proc/uptime (in a container, the host's); not known
+// elsewhere.
+func uptime() (time.Duration, bool) {
+	b, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return 0, false
+	}
+	f, _, _ := strings.Cut(string(b), " ")
+	s, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+	if err != nil || s < 0 {
+		return 0, false
+	}
+	return time.Duration(s * float64(time.Second)), true
 }

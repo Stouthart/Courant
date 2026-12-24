@@ -65,7 +65,7 @@ func (w *web) setup(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
-	if d := w.auth.wait(ip); d > 0 {
+	if d := w.auth.take(ip); d > 0 { // the code is checked now, with no slot to wait for
 		rw.Header().Set("Retry-After", strconv.Itoa(int(d.Seconds())+1))
 		p.Err = "Too many wrong codes. Try again in " + waitText(d) + "."
 		w.renderStatus(rw, r, "setup", p, http.StatusTooManyRequests)
@@ -138,9 +138,13 @@ func (w *web) changePassword(rw http.ResponseWriter, r *http.Request) {
 		answer("wait", "n", strconv.Itoa(int(d.Seconds())+1))
 		return
 	}
-	ok, busy := false, false
+	ok, busy, d := false, false, time.Duration(0)
 	if cur := r.PostFormValue("current"); len(cur) <= maxPassword {
-		ok, busy = w.auth.verify(hash, cur)
+		ok, busy, d = w.auth.verify(ip, hash, cur)
+	}
+	if d > 0 {
+		answer("wait", "n", strconv.Itoa(int(d.Seconds())+1))
+		return
 	}
 	if busy {
 		answer("busy")

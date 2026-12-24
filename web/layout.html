@@ -23,6 +23,7 @@
 </head>
 <body>
 <a class="skip pill primary" href="#main">Skip to content</a>
+<a class="shortcut" href="/" accesskey="h" tabindex="-1">Home</a><a class="shortcut" href="/favorites" accesskey="f" tabindex="-1">Favorites</a>
 <div class="edge"></div>
 <div class="app">
 {{template "side" .}}
@@ -42,12 +43,12 @@
    page, where its folder opens and the feed's row is chosen. Feeds in no folder have no row: All has them. Below, the
    Saved card, as a phone has it in the Saved tab's menu (savedlist): Favorites, then the saved searches. Settings is
    at the foot, with the version or the number of feeds failing. The sidebar scrolls on its own when it's longer than
-   the window. Its keys are the gear's and Favorites' (F), on the same addresses as without it; J and K are links of
-   their own (index). */}}
+   the window. Its key is the gear's (⌃⌥,), on a link of its own beside it; home (H) and Favorites (F) are on links of
+   their own at the page's top (top), J and K too (index). */}}
 {{define "side"}}<aside class="side">
-<div class="side-head"><a class="brand" href="/" accesskey="a" title="All · ⌃⌥A">{{template "mark" "side"}}Courant</a></div>
+<div class="side-head"><a class="brand" href="/" title="All · ⌃⌥H">{{template "mark" "side"}}Courant</a></div>
 <div class="side-body">
-<h2>Folders</h2>
+<p class="lname">Folders</p>
 <nav class="list" aria-label="Folders">
 {{$all := and (eq .Folder 0) (not .Favorites) (not .Search) (not .Saved) (not .Settings)}}<a{{if $all}} class="on" aria-current="{{if .Feed}}true{{else}}page{{end}}"{{end}} href="/"><span class="art">{{template "i-feed"}}</span><span class="t">All</span>{{with .Total}}<span class="n">{{num .}}</span>{{end}}</a>
 {{range .Folders}}{{$on := and (eq .ID $.Folder) (not $.Search) (not $.Saved)}}{{$kids := index $.Kids .ID}}{{if $kids}}<div class="node">{{end}}<a{{if and $on (not $.Feed)}} class="on" aria-current="page"{{end}} href="/{{.Slug}}"><span class="art">{{template "i-folder"}}</span><span class="t">{{.Name}}</span>{{with .Unread}}<span class="n">{{num .}}</span>{{end}}</a>{{if $kids}}<input class="fold" type="checkbox"{{if and $on $.Feed}} checked{{end}} aria-label="{{.Name}}: its feeds" aria-controls="side-feeds-{{.ID}}">
@@ -55,20 +56,20 @@
 {{end}}</div></div>
 {{else}}
 {{end}}{{end}}</nav>
-<h2>Saved</h2>
+<p class="lname">Saved</p>
 {{template "savedlist" .}}
 {{with .Logo}}<div class="side-logo"><img src="{{.}}" alt="Logo"></div>
 {{end}}</div>
-<div class="side-foot"><a{{if .Settings}} class="on"{{if ne .Path "/settings"}} aria-current="true"{{end}}{{end}} href="{{.SettingsLink}}" accesskey="," title="{{if eq .Path "/settings"}}Close Settings{{else}}Settings{{end}}{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥,"><span class="art">{{template "i-settings"}}</span><span class="txt"><span class="t">Settings</span>{{with .Failing}}<span class="meta err">{{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing</span>{{else}}<span class="meta">Courant {{version}}</span>{{end}}</span></a>{{if .Failing}}<form class="again" method="post" action="/feeds/check-failing"><input type="hidden" name="back" value="{{or .Here .Path}}"><button class="icon warn spin" title="Check failing feeds" aria-label="Check failing feeds">{{template "i-refresh"}}</button></form>{{end}}</div>
+<div class="side-foot"><a class="shortcut" href="{{.SettingsLink}}" accesskey="," tabindex="-1">Settings</a><a{{if .Settings}} class="on"{{if ne .Path "/settings"}} aria-current="true"{{end}}{{end}} href="{{.SettingsLink}}" title="{{if eq .Path "/settings"}}Close Settings{{else}}Settings{{end}}{{with .Failing}} · {{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing{{end}} · ⌃⌥,"><span class="art">{{template "i-settings"}}</span><span class="txt"><span class="t">Settings</span>{{with .Failing}}<span class="meta err">{{num .}} {{if eq . 1}}feed{{else}}feeds{{end}} failing</span>{{else}}<span class="meta">Courant {{version}}</span>{{end}}</span></a>{{if .Failing}}<form class="again" method="post" action="/feeds/check-failing"><input type="hidden" name="back" value="{{or .Here .Path}}"><button class="icon warn spin" title="Check failing feeds" aria-label="Check failing feeds">{{template "i-refresh"}}</button></form>{{end}}</div>
 </aside>{{end}}
 
 {{/* The Saved card's rows, in the sidebar and in the Saved tab's menu: Favorites, its heart green while it's open, F
-   its key (the menu's rows are hidden until it opens, so a phone has F on a link of its own too: index), then the
+   its key (on a link of its own at the page's top, as the menu's rows are hidden until it opens), then the
    saved searches, A to Z, each its magnifier and its words, and at its end, gray as a folder's count, the folder it
    searches where it has one, so the same words in two folders don't look alike; both in its tooltip. No counts. Each
    takes this page along (Origin), so its magnifier closes back here, as the search's does. */}}
 {{define "savedlist"}}<nav class="list" aria-label="Saved">
-<a class="favorites{{if .Favorites}} on{{end}}"{{if .Favorites}} aria-current="page"{{end}} href="/favorites" accesskey="f" title="Favorites · ⌃⌥F"><span class="art">{{template "i-heart"}}</span><span class="t">Favorites</span></a>
+<a class="favorites{{if .Favorites}} on{{end}}"{{if .Favorites}} aria-current="page"{{end}} href="/favorites" title="Favorites · ⌃⌥F"><span class="art">{{template "i-heart"}}</span><span class="t">Favorites</span></a>
 {{range .Searches}}<a{{if eq .ID $.Saved}} class="on" aria-current="page"{{end}} href="{{.Path}}?back={{$.Origin}}" title="{{.Words}} · {{or .Folder "All folders"}}"><span class="art">{{template "i-search"}}</span><span class="t">{{.Words}}</span>{{with .Folder}}<span class="n where">{{.}}</span>{{end}}</a>
 {{end}}</nav>{{end}}
 
@@ -80,12 +81,13 @@
 {{/* The breadcrumb before a page's own name in its heading, as in its tab title, from two columns up: the page above it
    (a feed's folder, Feeds above a feed), or where there's none and no sidebar, which has the name, Courant in green.
    So two parts at most; a phone has the page's own name alone, after the app's icon (home). Keyboard: each key sits on
-   the link or button already there for it (accesskey: ⌃⌥ and the key on a Mac, Alt on Windows), A for All on the
-   app's icon; the tooltips that are there name theirs. */}}
+   the link or button already there for it (accesskey: ⌃⌥ and the key on a Mac, Alt on Windows), or on a link never
+   seen where the one there would show its focus ring (H for home, All, at the page's top); the tooltips that are
+   there name theirs. */}}
 {{define "trail"}}{{if not .Parent}}<a class="brand phone wide" href="/" tabindex="-1">Courant</a><span class="sep phone wide">&nbsp;›</span>{{end}}{{with .Parent}}<a class="parent wide" href="{{$.Up}}">{{.}}</a><span class="sep wide">&nbsp;›</span>{{end}}{{end}}
 
 {{/* The app's icon leading the header without the sidebar, which has it: the way to All, as the name is there. */}}
-{{define "home"}}<a class="home phone" href="/" accesskey="a" title="All · ⌃⌥A" aria-label="All">{{template "mark" "bar"}}</a>{{end}}
+{{define "home"}}<a class="home phone" href="/" title="All · ⌃⌥H" aria-label="All">{{template "mark" "bar"}}</a>{{end}}
 
 {{define "notes"}}{{with .Note}}<p class="note" role="status">{{.}}</p>
 {{end}}{{with .Err}}<p class="note err" role="alert">{{.}}</p>

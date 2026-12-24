@@ -125,7 +125,10 @@ const (
 	failFree   = 3                // wrong tries that cost nothing but the hash
 	failWindow = 10 * time.Minute // the whole house: no more than failAll wrong tries in this time
 	failAll    = 30
+	failSlow   = 20 * time.Second // past failAll: one try for the whole house this often, rather than none
 	failForget = time.Hour
+	goodFor    = 30 * 24 * time.Hour // an address that signed in this lately is past failAll's limit for the house
+	goodMost   = 32
 	// verifySlots is how many passwords are checked at once. A check takes 32 MB; a request that waits for the count of
 	// wrong tries before it is checked has not been counted yet, so a crowd of them at once would all get through, and
 	// all take their 32 MB: on a router that is its memory, and for a guesser the three free tries many times over.
@@ -146,6 +149,8 @@ type auth struct {
 	wasSet   bool        // a missing file must not reopen setup before restart
 	fails    map[string]*failure
 	all      []time.Time
+	good     map[string]time.Time // addresses that signed in, and when: a crowd of wrong tries from others can't keep them out
+	slowTry  time.Time            // when an address last took the house's one try past failAll, so the next waits failSlow
 
 	slots chan struct{} // one for each password being checked: verifySlots of them
 }
@@ -154,19 +159,24 @@ func newAuth(file string, st *store) *auth {
 	var b [16]byte
 	rand.Read(b[:])
 	return &auth{file: file, st: st, now: time.Now, setup: hex.EncodeToString(b[:]), fails: map[string]*failure{},
+		good:  map[string]time.Time{},
 		slots: make(chan struct{}, verifySlots)}
 }
 
-// verify checks a password against the hash, unless verifySlots checks are going on already: busy then, and nothing
-// checked. Whoever is turned away has not been counted as a wrong try, and may try again in a moment.
-func (a *auth) verify(hash, pw string) (ok, busy bool) {
+// verify checks the address's password against the hash, unless verifySlots checks are going on already: busy then,
+// and nothing checked. Whoever is turned away has not been counted as a wrong try, and may try again in a moment. With
+// a slot, the try is taken (take): past failAll it may have gone to another address meanwhile, and then it waits too.
+func (a *auth) verify(ip, hash, pw string) (ok, busy bool, wait time.Duration) {
 	select {
 	case a.slots <- struct{}{}:
 		defer func() { <-a.slots }()
 	default:
-		return false, true
+		return false, true, 0
 	}
-	return verifyPassword(hash, pw), false
+	if d := a.take(ip); d > 0 {
+		return false, false, d
+	}
+	return verifyPassword(hash, pw), false, 0
 }
 
 // current is empty only if the password file has been absent since startup.
@@ -211,8 +221,17 @@ func (a *auth) current() (hash, id string, err error) {
 	return a.hash, a.id, nil
 }
 
-// wait is how long the address must wait before trying a password.
-func (a *auth) wait(ip string) time.Duration {
+// wait is how long the address must wait before trying a password. Past failAll wrong tries in the house, a try comes
+// failSlow after the last wrong one, not once the window has passed: a crowd of fresh addresses, one wrong try each a
+// second, would otherwise take each opening as it came, and keep everyone out. An address that signed in lately isn't
+// held back by others' tries at all, only by its own. It only looks: take is the try.
+func (a *auth) wait(ip string) time.Duration { return a.waiting(ip, false) }
+
+// take is wait for a try that's made now: past failAll, the house's one try is this address's, and the next waits
+// failSlow from now, so two tries at once don't make it two.
+func (a *auth) take(ip string) time.Duration { return a.waiting(ip, true) }
+
+func (a *auth) waiting(ip string, take bool) time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
@@ -221,16 +240,26 @@ func (a *auth) wait(ip string) time.Duration {
 		d = f.until.Sub(now)
 	}
 	a.trim(now)
+	if t, ok := a.good[ip]; ok && now.Sub(t) < goodFor {
+		return d
+	}
 	if len(a.all) >= failAll {
-		if h := a.all[0].Add(failWindow).Sub(now); h > d {
-			d = h
+		last := a.all[len(a.all)-1]
+		if a.slowTry.After(last) {
+			last = a.slowTry
+		}
+		// Under failAll again once the failAll-th newest leaves the window, not the oldest: newer ones may be as many.
+		h := min(a.all[len(a.all)-failAll].Add(failWindow).Sub(now), last.Add(failSlow).Sub(now))
+		d = max(d, h)
+		if d <= 0 && take {
+			a.slowTry = now
 		}
 	}
 	return d
 }
 
 func (a *auth) trim(now time.Time) {
-	for len(a.all) > 0 && now.Sub(a.all[0]) > failWindow {
+	for len(a.all) > 0 && now.Sub(a.all[0]) >= failWindow {
 		a.all = a.all[1:]
 	}
 }
@@ -263,8 +292,19 @@ func (a *auth) failed(ip string) {
 
 func (a *auth) succeeded(ip string) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	delete(a.fails, ip)
-	a.mu.Unlock()
+	now := a.now()
+	if _, known := a.good[ip]; !known && len(a.good) >= goodMost { // a new address: the oldest makes room
+		oldest := ""
+		for k, t := range a.good {
+			if oldest == "" || t.Before(a.good[oldest]) {
+				oldest = k
+			}
+		}
+		delete(a.good, oldest)
+	}
+	a.good[ip] = now
 }
 
 // clientIP is the address a request came from.
@@ -344,16 +384,23 @@ func (w *web) login(rw http.ResponseWriter, r *http.Request) {
 	}
 	p.Back = localPath(r.PostFormValue("next"))
 	ip := clientIP(r)
-	if d := w.auth.wait(ip); d > 0 {
+	tooMany := func(d time.Duration) {
 		rw.Header().Set("Retry-After", strconv.Itoa(int(d.Seconds())+1))
 		p.Err = "Too many wrong passwords. Try again in " + waitText(d) + "."
 		w.renderStatus(rw, r, "login", p, http.StatusTooManyRequests)
+	}
+	if d := w.auth.wait(ip); d > 0 {
+		tooMany(d)
 		return
 	}
 	pw := r.PostFormValue("password")
-	ok, busy := false, false
+	ok, busy, d := false, false, time.Duration(0)
 	if len(pw) <= maxPassword {
-		ok, busy = w.auth.verify(hash, pw)
+		ok, busy, d = w.auth.verify(ip, hash, pw)
+	}
+	if d > 0 {
+		tooMany(d)
+		return
 	}
 	if busy {
 		rw.Header().Set("Retry-After", "1")

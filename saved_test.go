@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -189,7 +191,7 @@ func TestSavedSearchPage(t *testing.T) {
 	delete(s.jar, "read")
 	page := s.get("/search/synth")
 	if !strings.Contains(page, `<a class="on" aria-current="page" href="/search/synth?back=%2f" title="synth · All folders"><span class="art">`) ||
-		!strings.Contains(page, `<button class="chip saved on" popovertarget="saved">Saved<svg class="i chev"`) ||
+		!strings.Contains(page, `<button class="chip saved on" aria-current="true" popovertarget="saved">Saved<svg class="i chev"`) ||
 		strings.Contains(page, `<a class="on" aria-current="page" href="/">`) || strings.Contains(page, `<a class="chip on"`) {
 		t.Error("the saved search isn't the chosen row, and Saved the chosen tab, or All still is")
 	}
@@ -248,9 +250,9 @@ func TestSavedSearchMenu(t *testing.T) {
 	s.save("synth", 0)
 	s.save("Drums", s.music)
 	page := s.get("/music")
-	folders, saved := strings.Index(page, `<nav class="list" aria-label="Folders">`), strings.Index(page, `<h2>Saved</h2>
+	folders, saved := strings.Index(page, `<nav class="list" aria-label="Folders">`), strings.Index(page, `<p class="lname">Saved</p>
 <nav class="list" aria-label="Saved">
-<a class="favorites" href="/favorites" accesskey="f" title="Favorites · ⌃⌥F"><span class="art"><svg`)
+<a class="favorites" href="/favorites" title="Favorites · ⌃⌥F"><span class="art"><svg`)
 	if folders < 0 || saved < folders || strings.Index(page, `href="/music"><span class="art">`) > saved ||
 		!strings.Contains(page[saved:], `<a href="/search/drums?back=%2fmusic" title="Drums · Music"><span class="art"><svg class="i"`) ||
 		strings.Index(page[saved:], "/search/drums") > strings.Index(page[saved:], "/search/synth") {
@@ -264,11 +266,12 @@ func TestSavedSearchMenu(t *testing.T) {
 	if strings.Count(page, `href="/search/synth?back=%2fmusic"`) != 2 || strings.Count(page, `href="/favorites"`) != 3 {
 		t.Error("the menu doesn't have the Saved card's rows, or no F of its own")
 	}
-	if !strings.Contains(page, `<a class="phone shortcut" href="/favorites" accesskey="f" tabindex="-1">Favorites</a>`) {
-		t.Error("no F for a phone")
+	if !strings.Contains(page, `<a class="shortcut" href="/favorites" accesskey="f" tabindex="-1">Favorites</a>`) ||
+		strings.Count(page, `accesskey="f"`) != 1 {
+		t.Error("F isn't on a link of its own alone")
 	}
 	favs := s.get("/favorites")
-	if !strings.Contains(favs, `<button class="chip saved on" popovertarget="saved">`) || !strings.Contains(favs, `<h1 class="saved">`) ||
+	if !strings.Contains(favs, `<button class="chip saved on" aria-current="true" popovertarget="saved">`) || !strings.Contains(favs, `<h1 class="saved">`) ||
 		strings.Count(favs, `<a class="favorites on" aria-current="page" href="/favorites"`) != 2 {
 		t.Error("on Favorites, Saved isn't the chosen tab, or its row isn't chosen in the card and the menu")
 	}
@@ -363,5 +366,67 @@ func TestSavedSearchBack(t *testing.T) {
 	}
 	if page := s.get("/search/synth?back=%2F%2Fexample.com"); !strings.Contains(page, `<a class="icon on" href="/" accesskey="s"`) {
 		t.Error("back to another site: the saved search doesn't close to All")
+	}
+}
+
+// TestSaveNothingKeepsBack checks that saving only words to leave out goes back to the search, which still closes to
+// the page it was opened on, as the filled bookmark's way on does.
+func TestSaveNothingKeepsBack(t *testing.T) {
+	s := newSavedSite(t)
+	rec := s.do(http.MethodPost, "/searches", url.Values{"q": {"-synth"}, "folder": {"0"}, "back": {"/news"}})
+	if to := rec.Header().Get("Location"); to != "/search?back=%2Fnews&q=-synth" {
+		t.Errorf("to %q, want the search with its way back", to)
+	}
+}
+
+// TestSavedFromSettings checks that a saved search opened from Settings closes back to that very Settings page,
+// with its own way back, and that its gear goes there too: from one to the other and again, the address stays the
+// same, where it once grew with each turn (18 kB after 35, refused at 41) and later lost Settings' way back.
+func TestSavedFromSettings(t *testing.T) {
+	s := newSavedSite(t)
+	s.save("synth", 0)
+	saved := regexp.MustCompile(`href="(/search/synth\?back=[^"]*)"`)
+	gear := regexp.MustCompile(`<div class="side-foot"><a[^>]* href="([^"]*)"`)
+	closeSearch := regexp.MustCompile(`<a class="icon on" href="([^"]*)" accesskey="s"`)
+	link := func(page string, pattern *regexp.Regexp) string {
+		t.Helper()
+		m := pattern.FindStringSubmatch(page)
+		if m == nil {
+			t.Fatalf("no link matching %s", pattern)
+		}
+		return html.UnescapeString(m[1])
+	}
+	const want = "/settings?back=%2Fmusic"
+	at := want
+	for range 5 {
+		page := s.get(link(s.get(at), saved))
+		if to := link(page, closeSearch); to != want {
+			t.Errorf("Close Search goes to %q, want %q", to, want)
+		}
+		if at = link(page, gear); at != want {
+			t.Fatalf("Settings goes to %q, want %q", at, want)
+		}
+	}
+}
+
+// TestSaveSearchGoneFolder checks that a search saved for a folder that's gone is kept for all folders, not under the
+// folder's number, with which its bookmark couldn't let it go again; and that the searches come A to Z whatever their
+// capitals.
+func TestSaveSearchGoneFolder(t *testing.T) {
+	s := newSavedSite(t)
+	s.save("synth", 999)
+	var folder int64
+	if s.st.ro.QueryRow(`SELECT folder_id FROM searches`).Scan(&folder); folder != 0 {
+		t.Errorf("kept with folder %d, want 0", folder)
+	}
+	s.save("Zebra", 0)
+	s.save("apple", 0)
+	var got []string
+	ss, _ := s.st.searchList()
+	for _, x := range ss {
+		got = append(got, x.Words)
+	}
+	if strings.Join(got, " ") != "apple synth Zebra" {
+		t.Errorf("order: %v", got)
 	}
 }

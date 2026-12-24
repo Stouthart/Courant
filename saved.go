@@ -17,8 +17,7 @@ import (
 
 // searchesTable keeps each saved search's words (searchText) and the folder it searches, 0 for all. A folder that
 // goes leaves its searches searching all of them, as a search's address does with a folder that's gone; where the
-// same words search all of them already, that one stays, with its id, and the folder's goes. The trigger is made anew
-// at each start, so a database with an older one has this one.
+// same words search all of them already, that one stays, with its id, and the folder's goes.
 const searchesTable = `
 CREATE TABLE IF NOT EXISTS searches (
   id        INTEGER PRIMARY KEY AUTOINCREMENT, -- never one a removed search had: a page still open names it
@@ -26,8 +25,7 @@ CREATE TABLE IF NOT EXISTS searches (
   folder_id INTEGER NOT NULL DEFAULT 0,
   UNIQUE (words, folder_id)
 );
-DROP TRIGGER IF EXISTS searches_folder_gone;
-CREATE TRIGGER searches_folder_gone AFTER DELETE ON folders BEGIN
+CREATE TRIGGER IF NOT EXISTS searches_folder_gone AFTER DELETE ON folders BEGIN
   UPDATE OR IGNORE searches SET folder_id = 0 WHERE folder_id = OLD.id;
   DELETE FROM searches WHERE folder_id = OLD.id;
 END;
@@ -48,16 +46,7 @@ func searchText(q string) (string, bool) {
 	if strings.ContainsRune(q, 0) {
 		return "", false
 	}
-	q = strings.Join(strings.Fields(q), " ")
-	if n := 0; len(q) > searchChars {
-		for i := range q {
-			if n == searchChars {
-				return strings.TrimSpace(q[:i]), true
-			}
-			n++
-		}
-	}
-	return q, true
+	return short(strings.Join(strings.Fields(q), " "), searchChars), true
 }
 
 // searchList returns the saved searches, A to Z by their words, those of all folders before those of one, with the
@@ -158,8 +147,8 @@ func withSearchSlugs(ss []savedSearch) {
 }
 
 // saveSearch is the search bar's bookmark: it keeps the words and the folder in the box, and goes to the saved
-// search's page, which closes to where the search would have (back); one kept already goes there too. Words with nothing to look for, as only ones to
-// leave out, go back to the search.
+// search's page, which closes to where the search would have (back); one kept already goes there too. Words with
+// nothing to look for, as only ones to leave out, go back to the search.
 func (w *web) saveSearch(rw http.ResponseWriter, r *http.Request) {
 	q, ok := searchText(r.FormValue("q"))
 	if !ok {
@@ -167,11 +156,8 @@ func (w *web) saveSearch(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	folder, _ := strconv.ParseInt(r.FormValue("folder"), 10, 64)
-	if folder < 0 {
-		folder = 0
-	}
 	if ftsQuery(q) == "" {
-		http.Redirect(rw, r, plainSearch(q, folder, ""), http.StatusSeeOther)
+		http.Redirect(rw, r, plainSearch(q, folder, r.FormValue("back")), http.StatusSeeOther)
 		return
 	}
 	id, err := w.st.saveSearch(q, folder)
@@ -209,9 +195,6 @@ func (w *web) removeSearch(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	folder, _ := strconv.ParseInt(r.FormValue("folder"), 10, 64)
-	if folder < 0 {
-		folder = 0
-	}
 	gone := true
 	if id, ok := pathID(r); ok {
 		var err error

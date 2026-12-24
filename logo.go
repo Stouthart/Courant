@@ -25,8 +25,8 @@ import (
 	"time"
 )
 
-// The logo: an image of your own at the foot of the sidebar, uploaded in Settings, the same on every device, which
-// each device shows or hides for itself (a cookie, as its other choices). It's kept next to the database, apart from
+// The logo: an image of your own at the foot of the sidebar, uploaded in Settings, the same in every browser, which
+// each browser shows or hides for itself (a cookie, as its other choices). It's kept next to the database, apart from
 // it, as logo-<hash>.png (or .jpg, .webp, .svg): the file names itself. A new logo is written whole under its own name
 // and the old one goes after, so whatever fails on the way, the logo shown stays whole; at a start the newest such file
 // that's a whole image is the logo, and any other goes then; Remove removes them all. Its address with its hash is the
@@ -73,7 +73,7 @@ type logoStore struct {
 // openLogo finds the logo in dir: of the logo files there, newest first, the first that's an image of its kind. Only
 // then do the others go: older ones, left by an upload that couldn't remove the one before, and newer ones that
 // aren't images. Without one that is, nothing goes, and there's no logo till an upload. logo.json goes too: it named
-// the logo, and kept Show or Hide, before each device chose for itself.
+// the logo, and kept Show or Hide, before each browser chose for itself.
 func openLogo(dir string) (*logoStore, error) {
 	lg := &logoStore{dir: dir}
 	files, err := logoFiles(dir)
@@ -201,7 +201,7 @@ func (lg *logoStore) remove() error {
 	return nil
 }
 
-// logoHidden is the device's Show or Hide for the logo: hidden while its cookie says so; shown, the default, without.
+// logoHidden is the browser's Show or Hide for the logo: hidden while its cookie says so; shown, the default, without.
 func logoHidden(r *http.Request) bool {
 	c, err := r.Cookie("logo")
 	return err == nil && c.Value == "hide"
@@ -432,12 +432,12 @@ func logoBack(r *http.Request, code string) string {
 	return localPath(u.String()) // parsed and written again, /%2F… can come out as //…
 }
 
-// uploadLogo takes the logo sent with Settings' form, shows it on this device, and goes back. Its back is in the
+// uploadLogo takes the logo sent with Settings' form, shows it in this browser, and goes back. Its back is in the
 // form's address, so it holds also when the body is refused.
 func (w *web) uploadLogo(rw http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(rw, r.Body, maxLogo+(64<<10)) // the form around it
 	f, _, err := r.FormFile("logo")
-	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) { // too big by far: the form itself was cut
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge { // too big by far: the form itself was cut
 		http.Redirect(rw, r, logoBack(r, "big"), http.StatusSeeOther)
 		return
 	} else if err != nil {
@@ -464,7 +464,7 @@ func (w *web) uploadLogo(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, logoBack(r, ""), http.StatusSeeOther)
 }
 
-// showLogo shows or hides the logo on this device; Show, the default, forgets the choice.
+// showLogo shows or hides the logo in this browser; Show, the default, forgets the choice.
 func (w *web) showLogo(rw http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("logo") {
 	case "show":

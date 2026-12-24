@@ -4,12 +4,14 @@ import (
 	"errors"
 	"html"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -69,7 +71,7 @@ func (l *lockedWeb) do(method, path string, form url.Values, ip string, cookies 
 	}
 	req.Host = "127.0.0.1:8843"
 	if ip != "" {
-		req.RemoteAddr = ip + ":4000"
+		req.RemoteAddr = net.JoinHostPort(ip, "4000")
 	}
 	for _, c := range cookies {
 		req.AddCookie(c)
@@ -468,7 +470,7 @@ func TestPasswordChecksAreFew(t *testing.T) {
 	for range 50 {
 		wg.Go(func() {
 			<-start
-			ok, b := a.verify(h, "wrong wrong wrong")
+			ok, b, _ := a.verify("192.0.2.1", h, "wrong wrong wrong")
 			mu.Lock()
 			defer mu.Unlock()
 			if ok {
@@ -486,7 +488,7 @@ func TestPasswordChecksAreFew(t *testing.T) {
 	if checked < 1 || checked > 10 || checked+busy != 50 {
 		t.Errorf("50 tries at once: %d checked, %d turned away", checked, busy)
 	}
-	if ok, b := a.verify(h, "a long enough password"); !ok || b {
+	if ok, b, _ := a.verify("192.0.2.1", h, "a long enough password"); !ok || b {
 		t.Errorf("the right password afterwards: ok %v busy %v", ok, b)
 	}
 }
@@ -1016,5 +1018,187 @@ func TestPasswordFormsName(t *testing.T) {
 	}
 	if !in(l.do("GET", "/settings", nil, "", cookieNamed(rec, cookieName)).Body.String(), "/settings/password") {
 		t.Error("Change password doesn't name the account")
+	}
+}
+
+// TestSignInFlood: one wrong password a second from fresh addresses, for an hour, never keeps an address that signed
+// in before out. The flood takes the house's one try every failSlow while it lasts; a new address gets in failSlow
+// after it stops.
+func TestSignInFlood(t *testing.T) {
+	l := withPassword(t)
+	l.signIn("192.168.8.50") // the owner's phone, signed in before
+	wrong := url.Values{"password": {"wrong wrong wrong"}}
+	right := url.Values{"password": {testPassword}}
+	owner, tries := 0, 0
+	for sec := range 3600 {
+		l.do("POST", "/login", wrong, "fd00::"+strconv.Itoa(sec+1))
+		if sec%61 == 30 {
+			tries++
+			if l.do("POST", "/login", right, "192.168.8.50").Code == http.StatusSeeOther {
+				owner++
+			}
+		}
+		l.clock = l.clock.Add(time.Second)
+	}
+	if owner != tries {
+		t.Errorf("the owner got in %d of %d tries", owner, tries)
+	}
+	l.clock = l.clock.Add(failSlow)
+	if rec := l.do("POST", "/login", right, "192.168.8.77"); rec.Code != http.StatusSeeOther {
+		t.Errorf("a new device %v after the flood: %d", failSlow, rec.Code)
+	}
+}
+
+// TestFormHints: the setup form's hints belong to their fields, rather than to their names, and the sidebar's list
+// names are no headings before the page's own.
+func TestFormHints(t *testing.T) {
+	l := newLockedWeb(t)
+	page := l.do("GET", "/setup", nil, "").Body.String()
+	for _, want := range []string{`<label for="token">`, `aria-describedby="token-hint"`, `id="token-hint"`, `<label for="password">`, `aria-describedby="password-hint"`, `id="password-hint"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("setup lacks %s", want)
+		}
+	}
+	if strings.Contains(page, `<label class="field"><span>Setup code</span>`) {
+		t.Error("the setup code's hint is still part of its name")
+	}
+	l = withPassword(t)
+	page = l.do("GET", "/", nil, "", l.signIn("")).Body.String()
+	if !strings.Contains(page, `<p class="lname">Folders</p>`) || strings.Contains(page, "<h2>Folders</h2>") {
+		t.Error("the sidebar's list name is a heading")
+	}
+}
+
+// TestSignInBurst: after a burst of wrong passwords that fills the house's limit, a new address waits failSlow after
+// the last one, not until the burst has left the window.
+func TestSignInBurst(t *testing.T) {
+	l := withPassword(t)
+	for i := range failAll {
+		l.w.auth.failed("fd00::" + strconv.Itoa(i+1))
+		l.clock = l.clock.Add(time.Second)
+	}
+	if d := l.w.auth.wait("192.168.8.77"); d <= 0 || d > failSlow {
+		t.Errorf("right after the burst a new address waits %v, want up to %v", d, failSlow)
+	}
+	l.clock = l.clock.Add(failSlow)
+	if d := l.w.auth.wait("192.168.8.77"); d != 0 {
+		t.Errorf("%v after the burst a new address still waits %v", failSlow, d)
+	}
+}
+
+// TestSignInFloodOldTry: a wrong try older than the flood's thirty doesn't open the house when it leaves the window:
+// the wait is from the thirty, and the last of them.
+func TestSignInFloodOldTry(t *testing.T) {
+	l := withPassword(t)
+	l.w.auth.failed("192.0.2.1")
+	l.clock = l.clock.Add(failWindow - time.Second)
+	for i := range failAll {
+		l.w.auth.failed("fd00::" + strconv.Itoa(i+1))
+	}
+	if d := l.w.auth.wait("192.0.2.2"); d != failSlow {
+		t.Errorf("the oldest try a second from leaving: wait %v, want %v", d, failSlow)
+	}
+	l.clock = l.clock.Add(2 * time.Second)
+	if d := l.w.auth.wait("192.0.2.2"); d != failSlow-2*time.Second {
+		t.Errorf("once it has left: wait %v, want %v", d, failSlow-2*time.Second)
+	}
+}
+
+// TestSignInFloodOneTry: past failAll, the house's one try every failSlow is one, though two passwords can be checked at
+// once: the address that takes it holds it, and the next new one waits failSlow.
+func TestSignInFloodOneTry(t *testing.T) {
+	l := withPassword(t)
+	for i := range failAll {
+		l.w.auth.failed("fd00::" + strconv.Itoa(i+1))
+	}
+	l.clock = l.clock.Add(failSlow)
+	if d := l.w.auth.take("192.0.2.2"); d != 0 {
+		t.Fatalf("the opening: wait %v", d)
+	}
+	if d := l.w.auth.wait("192.0.2.3"); d != failSlow {
+		t.Errorf("a second address at the same opening: wait %v, want %v", d, failSlow)
+	}
+	l.clock = l.clock.Add(failSlow)
+	if d := l.w.auth.wait("192.0.2.3"); d != 0 {
+		t.Errorf("Courant kept it out past the next opening: wait %v", d)
+	}
+}
+
+// TestSignInRemembersAgain: an address that signs in again, with goodMost remembered, makes no room: none is forgotten.
+func TestSignInRemembersAgain(t *testing.T) {
+	l := withPassword(t)
+	for i := range goodMost {
+		l.w.auth.succeeded("192.0.2." + strconv.Itoa(i+1))
+		l.clock = l.clock.Add(time.Second)
+	}
+	l.w.auth.succeeded("192.0.2.2")
+	l.w.auth.mu.Lock()
+	_, kept := l.w.auth.good["192.0.2.1"]
+	n := len(l.w.auth.good)
+	l.w.auth.mu.Unlock()
+	if !kept || n != goodMost {
+		t.Errorf("after a sign-in again: the oldest kept %v, %d remembered", kept, n)
+	}
+}
+
+// TestSignInFloodBusy: past failAll, a sign-in turned away because two passwords are being checked hasn't used the
+// house's one try: a second later, with the checks done, its password is checked.
+func TestSignInFloodBusy(t *testing.T) {
+	l := withPassword(t)
+	for i := range failAll {
+		l.w.auth.failed("fd00::" + strconv.Itoa(i+1))
+	}
+	l.clock = l.clock.Add(failSlow)
+	for range verifySlots {
+		l.w.auth.slots <- struct{}{}
+	}
+	right := url.Values{"password": {testPassword}}
+	if rec := l.do("POST", "/login", right, "192.0.2.2"); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("with every check slot taken: %d", rec.Code)
+	}
+	for range verifySlots {
+		<-l.w.auth.slots
+	}
+	l.clock = l.clock.Add(time.Second)
+	if rec := l.do("POST", "/login", right, "192.0.2.2"); rec.Code != http.StatusSeeOther {
+		t.Errorf("a second later, the checks done: %d, want the sign-in", rec.Code)
+	}
+}
+
+// TestSignInFloodOneCheck: past failAll, two passwords checked at once from two new addresses: the first takes the
+// house's one try as its check starts, so the second waits, though the first's result isn't in yet.
+func TestSignInFloodOneCheck(t *testing.T) {
+	l := withPassword(t)
+	hash, _, err := l.w.auth.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range failAll {
+		l.w.auth.failed("fd00::" + strconv.Itoa(i+1))
+	}
+	l.clock = l.clock.Add(failSlow)
+	if _, busy, d := l.w.auth.verify("192.0.2.2", hash, "wrong wrong wrong"); busy || d != 0 {
+		t.Fatalf("the first: busy %v, wait %v", busy, d)
+	}
+	if ok, busy, d := l.w.auth.verify("192.0.2.3", hash, testPassword); ok || busy || d != failSlow {
+		t.Errorf("the second at the same opening: ok %v, busy %v, wait %v; want a wait of %v", ok, busy, d, failSlow)
+	}
+}
+
+// TestSetupFloodOneTry: past failAll, a setup code is the house's one try too, also one that's right with passwords
+// that don't match, which isn't a wrong try: the next new address waits.
+func TestSetupFloodOneTry(t *testing.T) {
+	l := newLockedWeb(t)
+	for i := range failAll {
+		l.w.auth.failed("fd00::" + strconv.Itoa(i+1))
+	}
+	l.clock = l.clock.Add(failSlow)
+	if rec := l.setupForm(l.w.auth.setup, testPassword, testPassword+"x", "192.0.2.2"); rec.Code == http.StatusTooManyRequests ||
+		rec.Code == http.StatusSeeOther {
+		t.Fatalf("the code with passwords that don't match, at the opening: %d", rec.Code)
+	}
+	l.clock = l.clock.Add(time.Second)
+	if rec := l.setupForm(l.w.auth.setup, testPassword, testPassword, "192.0.2.3"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("the next address a second later: %d, want a wait", rec.Code)
 	}
 }

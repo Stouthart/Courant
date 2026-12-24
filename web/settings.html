@@ -1,6 +1,6 @@
 {{define "settings"}}{{template "top" .}}
 <header class="bar"><div class="in">
-<div class="lead">{{template "home"}}<a class="icon desk" href="{{.Back}}" title="Close Settings" aria-label="Close Settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Settings</span></h1></div>
+<div class="lead">{{template "home"}}<a class="icon desk" href="{{.Back}}" title="Close Settings · ⌃⌥," aria-label="Close Settings">{{template "i-back"}}</a><h1>{{template "trail" .}}<span class="title">Settings</span></h1></div>
 <div class="actions"><a class="icon phone" href="{{.Back}}" accesskey="," title="Close Settings · ⌃⌥," aria-label="Close Settings">{{template "i-close"}}</a></div>
 </div></header>
 <main class="cards" id="main" tabindex="-1">
@@ -15,7 +15,7 @@
 </section>
 <section class="section">
 <h2 id="view">View</h2>
-<p class="meta">Cards with a picture and a summary each, or a list to skim more at once, in this browser.</p>
+<p class="meta">Cards with a picture and a summary each, or a list to skim more at once. Applies to this browser only.</p>
 <form class="segs" method="post" action="/settings/view" aria-labelledby="view"><input type="hidden" name="back" value="{{.Here}}">
 <button class="seg{{if not .List}} on{{end}}" name="view" value="cards" aria-pressed="{{not .List}}">Cards</button>
 <button class="seg{{if .List}} on{{end}}" name="view" value="list" aria-pressed="{{.List}}">List</button>
@@ -23,7 +23,7 @@
 </section>
 <section class="section">
 <h2 id="read">Read articles</h2>
-<p class="meta">Hide lists only the unread articles, keeping the ones you open until you go to another list; Show lists them all, in this browser.</p>
+<p class="meta">Hide lists only the unread articles, keeping the ones you open until you go to another list; Show lists them all. Applies to this browser only.</p>
 <form class="segs" method="post" action="/settings/read" aria-labelledby="read"><input type="hidden" name="back" value="{{.Here}}">
 <button class="seg{{if .HideRead}} on{{end}}" name="read" value="hide" aria-pressed="{{.HideRead}}">Hide</button>
 <button class="seg{{if not .HideRead}} on{{end}}" name="read" value="show" aria-pressed="{{not .HideRead}}">Show</button>
@@ -31,7 +31,7 @@
 </section>
 <section class="section">
 <h2 id="unread">Unread for</h2>
-<p class="meta">How long an article you haven't opened counts as unread after it was published: a day, a week, or all 30 days Courant keeps it, in this browser.</p>
+<p class="meta">How long an article you haven't opened counts as unread after it was published: a day, a week, or all 30 days Courant keeps it. Applies to this browser only.</p>
 <form class="segs" method="post" action="/settings/unread" aria-labelledby="unread"><input type="hidden" name="back" value="{{.Here}}">
 <button class="seg{{if eq .Window 0}} on{{end}}" name="unread" value="day" aria-pressed="{{eq .Window 0}}">1 day</button>
 <button class="seg{{if eq .Window 1}} on{{end}}" name="unread" value="week" aria-pressed="{{eq .Window 1}}">7 days</button>
@@ -40,7 +40,7 @@
 </section>
 <section class="section">
 <h2 id="open">Open articles</h2>
-<p class="meta">Each in a tab of its own, with the list staying where it was, or in the tab you're reading in, in this browser.</p>
+<p class="meta">Each in a tab of its own, with the list staying where it was, or in the tab you're reading in. Applies to this browser only.</p>
 <form class="segs" method="post" action="/settings/open" aria-labelledby="open"><input type="hidden" name="back" value="{{.Here}}">
 <button class="seg{{if .NewTab}} on{{end}}" name="open" value="tab" aria-pressed="{{.NewTab}}">New tab</button>
 <button class="seg{{if not .NewTab}} on{{end}}" name="open" value="same" aria-pressed="{{not .NewTab}}">Same tab</button>
@@ -48,7 +48,7 @@
 </section>
 {{with .Cache}}<section class="section">
 <div class="head"><h2 id="images">Images</h2><span class="meta{{if and (le .Bytes .Limit) (not .Low)}} good{{end}}">{{num .Count}} {{if eq .Count 1}}image{{else}}images{{end}} · {{size .Bytes}} of {{size .Limit}}</span></div>
-<p class="meta">From Courant, which fetches each image once and keeps it up to 30 days, or straight from the sites, in this browser.</p>
+<p class="meta">From Courant, which fetches each image once and keeps it up to 30 days, or straight from the sites. Applies to this browser only.</p>
 {{if .Low}}<p class="err">The drive has less than 1 GB free: new images show, but aren't kept.</p>{{end}}
 <form class="segs" method="post" action="/settings/images" aria-labelledby="images"><input type="hidden" name="back" value="{{$.Here}}">
 <button class="seg{{if not $.SiteImages}} on{{end}}" name="images" value="courant" aria-pressed="{{not $.SiteImages}}">Courant</button>
@@ -57,7 +57,7 @@
 </section>{{end}}
 <section class="section">
 <h2 id="appearance">Appearance</h2>
-<p class="meta">Light, dark, or as the device itself is set (System), in this browser.</p>
+<p class="meta">Light or Dark, or System to follow your device. Applies to this browser only.</p>
 <form class="segs" method="post" action="/settings/theme" aria-labelledby="appearance"><input type="hidden" name="back" value="{{.Here}}">
 <button class="seg{{if eq .Theme ""}} on{{end}}" name="theme" value="system" aria-pressed="{{eq .Theme ""}}">System</button>
 <button class="seg{{if eq .Theme "light"}} on{{end}}" name="theme" value="light" aria-pressed="{{eq .Theme "light"}}">Light</button>
@@ -67,7 +67,7 @@
 {{if .LogoCard}}<section class="section desk" id="logo">
 <div class="head"><h2>Logo</h2><span class="meta">{{with .LogoIs}}{{.}}{{else}}None{{end}}</span></div>
 {{with .LogoV}}<img class="logo-preview" src="{{.}}" alt="The logo">
-{{end}}<p class="meta">Shown above Settings in the sidebar, 316px wide: 632px or more is sharp on every screen. PNG, JPEG, WebP or SVG, 2 MB at most. Show or Hide, in this browser.</p>
+{{end}}<p class="meta">Shown above Settings in the sidebar, 316 pixels wide. For a sharp logo on every screen, use an image at least 632 pixels wide. PNG, JPEG, WebP or SVG, up to 2 MB. Show and Hide apply to this browser only.</p>
 {{with .Err}}<p class="err" role="alert">{{.}}</p>
 {{end}}{{/* One row: the file and Upload on the left, Remove pushed to the right while there's a logo; Show and Hide
    a block below. Upload's way back is in its address, so it holds also when the file is refused. */}}
@@ -98,16 +98,16 @@
 </section>
 {{end}}<section class="section" id="keys">
 <h2>Keyboard shortcuts</h2>
-<p class="meta">On Windows, ⌃⌥ is Alt (Alt and Shift in Firefox).</p>
+<p class="meta">On Windows, ⌃⌥ is Alt (Alt+Shift in Firefox).</p>
 <dl class="keys">
-<dt>⌃⌥A</dt><dd>All</dd>
-<dt>⌃⌥F</dt><dd>Favorites</dd>
-<dt>⌃⌥J ⌃⌥K</dt><dd>The list before or after this one, as the sidebar has them</dd>
+<dt>⌃⌥H</dt><dd>Go home (All)</dd>
+<dt>⌃⌥F</dt><dd>Go to Favorites</dd>
+<dt>⌃⌥J ⌃⌥K</dt><dd>Go to the list before or after this one, in the sidebar's order</dd>
 <dt>⌃⌥P ⌃⌥N</dt><dd>Newer or older articles</dd>
-<dt>⌃⌥S</dt><dd>Search; again to close it</dd>
+<dt>⌃⌥V</dt><dd>Switch between cards and list</dd>
+<dt>⌃⌥S</dt><dd>Open Search; press again to close</dd>
 <dt>⌃⌥R</dt><dd>Refresh</dd>
-<dt>⌃⌥V</dt><dd>Cards or List, from two cards across</dd>
-<dt>⌃⌥,</dt><dd>Settings, and again back where you were</dd>
+<dt>⌃⌥,</dt><dd>Open Settings; press again to go back</dd>
 </dl>
 </section>
 {{/* The version only without the sidebar, which has it at its foot. */}}<p class="copyright"><span class="phone">Courant {{version}} · </span>Copyright © 2026 Stouthart</p>

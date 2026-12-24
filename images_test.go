@@ -718,3 +718,29 @@ func TestImageProxyBusy(t *testing.T) {
 		t.Errorf("the redirect handed on %q", r)
 	}
 }
+
+// TestImageFolderFails checks that an image the drive couldn't take is tried again in a minute, not left gray for a
+// day: nothing was wrong with its site.
+func TestImageFolderFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Write([]byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 600)))
+	}))
+	defer srv.Close()
+	dir := filepath.Join(t.TempDir(), "images")
+	c, err := newImageCache(context.Background(), newTestStore(t), http.DefaultTransport.(*http.Transport), dir, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.floor = 0
+	path := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.dir = path
+	rec := httptest.NewRecorder()
+	started := time.Now()
+	c.fetch(rec, httptest.NewRequest(http.MethodGet, "/img/1/k", nil), srv.URL+"/a.png", "k")
+	if until, ok := c.failed["k"]; !ok || until.Before(started.Add(imageAgain)) || until.After(time.Now().Add(imageAgain)) {
+		t.Errorf("retry at %v (present: %t), want it %v after the failure", until, ok, imageAgain)
+	}
+}

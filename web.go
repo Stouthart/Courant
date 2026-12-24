@@ -45,9 +45,10 @@ type web struct {
 	favicon       []byte      // the tab's icon, also at /favicon.ico
 	tpl           *template.Template
 	static        http.Handler
-	assetHash     string // all static files' hash, in their addresses, so a new build's stylesheet or icon isn't cached
-	auth          *auth  // the login; nil: none, as in the tests that don't test it
-	secureCookies bool   // an HTTPS reverse proxy in front of plain HTTP
+	assetHash     string            // all static files' hash, in their addresses, so a new build's stylesheet or icon isn't cached
+	etags         map[string]string // each static file's own hash, by its name: its ETag
+	auth          *auth             // the login; nil: none, as in the tests that don't test it
+	secureCookies bool              // an HTTPS reverse proxy in front of plain HTTP
 }
 
 // page is what every template gets.
@@ -120,10 +121,16 @@ type page struct {
 }
 
 // SettingsLink is the way to Settings, with a way back to this page; on Settings itself, that way back, so a second
-// press closes it, as its back arrow does.
+// press closes it, as its back arrow does. On a search opened from Settings it is the Settings page the search closes
+// to, as it was: from one to the other and again, the address stays the same, where each would hold the one before.
 func (p page) SettingsLink() string {
 	if p.Path == "/settings" {
 		return p.Back
+	}
+	if p.Search || p.Saved > 0 {
+		if to, err := url.Parse(p.Close); err == nil && to.Path == "/settings" {
+			return p.Close
+		}
 	}
 	here := p.Here
 	if here == "" {
@@ -190,6 +197,7 @@ func newWeb(st *store, f *fetcher, bk *backups) *web {
 		panic(err)
 	}
 	h := fnv.New32a()
+	etags := map[string]string{}
 	if err := fs.WalkDir(static, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -197,6 +205,9 @@ func newWeb(st *store, f *fetcher, bk *backups) *web {
 		b, err := fs.ReadFile(static, path)
 		h.Write([]byte(path))
 		h.Write(b)
+		one := fnv.New32a() // the file's own, for its ETag
+		one.Write(b)
+		etags[path] = fmt.Sprintf("%08x", one.Sum32())
 		return err
 	}); err != nil {
 		panic(err)
@@ -206,7 +217,7 @@ func newWeb(st *store, f *fetcher, bk *backups) *web {
 		panic(err)
 	}
 	return &web{st: st, f: f, bk: bk, tpl: tpl, static: http.FileServerFS(static), favicon: favicon,
-		assetHash: fmt.Sprintf("%08x", h.Sum32())}
+		assetHash: fmt.Sprintf("%08x", h.Sum32()), etags: etags}
 }
 
 func (w *web) routes() http.Handler {
@@ -269,6 +280,12 @@ func (w *web) routes() http.Handler {
 		} else {
 			rw.Header().Set("Cache-Control", "public, max-age=86400")
 		}
+		// The file's own hash as ETag, so a browser that asks again after its day gets a 304, also after a build that
+		// changed other files: an embedded file has no time for Last-Modified. Weak, as the logo's: text is gzipped on
+		// the way, so the bytes aren't always the same. A missing file gets none.
+		if tag, ok := w.etags[strings.TrimPrefix(r.URL.Path, "/")]; ok {
+			rw.Header().Set("ETag", `W/"`+tag+`"`)
+		}
 		w.static.ServeHTTP(rw, r) // a missing file stays a 404: an image or stylesheet shouldn't get a page
 	})
 	mux.Handle("GET /static/{file}", http.StripPrefix("/static", files))
@@ -278,7 +295,7 @@ func (w *web) routes() http.Handler {
 		hd := rw.Header()
 		hd.Set("Content-Type", "image/png")
 		hd.Set("Cache-Control", "public, max-age=86400")
-		hd.Set("ETag", `"`+w.assetHash+`"`) // so asking whether it changed gets a 304
+		hd.Set("ETag", `"`+w.etags["favicon.png"]+`"`) // so asking whether it changed gets a 304
 		http.ServeContent(rw, r, "", time.Time{}, bytes.NewReader(w.favicon))
 	})
 	mux.HandleFunc("GET /", home) // any other address
@@ -310,9 +327,9 @@ func smallForms(h http.Handler, uploads ...string) http.Handler {
 			if err == nil {
 				_, err = io.Copy(io.Discard, r.Body)
 			}
-			var tooLarge *http.MaxBytesError
+			_, tooLarge := errors.AsType[*http.MaxBytesError](err)
 			switch {
-			case errors.As(err, &tooLarge):
+			case tooLarge:
 				http.Error(rw, "That form is too large.", http.StatusRequestEntityTooLarge)
 				return
 			case err != nil:
@@ -379,36 +396,23 @@ func (w *web) index(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fid, _ := strconv.ParseInt(r.URL.Query().Get("folder"), 10, 64)
-		if !slices.ContainsFunc(p.Folders, func(f folder) bool { return f.ID == fid }) {
-			fid = 0
-		}
-		for _, x := range p.Searches { // kept already: the filled bookmark lets it go
-			if x.Words == q && x.FolderID == fid {
-				p.Kept = x.ID
-			}
-		}
-		p.Search, p.Query, p.Folder, p.Title, p.Path, p.Close = true, q, fid, "Search", "/search", "/"
+		p.Search, p.Query, p.Title, p.Close = true, q, "Search", "/"
 		for _, fo := range p.Folders {
 			if fo.ID == fid {
-				p.Close = "/" + fo.Slug
+				p.Folder, p.Close = fid, "/"+fo.Slug
 			}
 		}
-		v := url.Values{}
-		if q != "" {
-			v.Set("q", q)
-		}
-		if fid > 0 {
-			v.Set("folder", strconv.FormatInt(fid, 10))
+		for _, x := range p.Searches { // kept already: the filled bookmark lets it go
+			if x.Words == q && x.FolderID == p.Folder {
+				p.Kept = x.ID
+			}
 		}
 		if r.URL.Query().Has("back") { // the page the magnifier was tapped on: closing goes back there, not to the folder
 			p.Back = back(r)
 			p.Close = p.Back
-			v.Set("back", p.Back)
 		}
-		if len(v) > 0 {
-			p.Path += "?" + v.Encode()
-		}
-		if sc.search, sc.folder = ftsQuery(q), fid; sc.search == "" { // no words yet: the search bar alone
+		p.Path = plainSearch(q, p.Folder, p.Back)
+		if sc.search, sc.folder = ftsQuery(q), p.Folder; sc.search == "" { // no words yet: the search bar alone
 			w.keptOn(rw, r, p.Path)
 			w.render(rw, r, "index", p)
 			return
@@ -583,7 +587,7 @@ func neighbors(fs []folder, ss []savedSearch, folder, saved int64, favorites boo
 	order = append(order, "/")
 	i := 0 // All's place
 	for _, f := range fs {
-		if f.ID == folder && saved == 0 {
+		if f.ID == folder {
 			i = len(order)
 		}
 		order = append(order, "/"+f.Slug)
@@ -633,8 +637,10 @@ func (w *web) favorite(rw http.ResponseWriter, r *http.Request) {
 	http.Redirect(rw, r, fmt.Sprintf("%s#c%d", back(r), id), http.StatusSeeOther)
 }
 
-// read marks an item read and sends the browser on to the article. Opened from a list that hides read articles
-// (back), it stays on that list until another list is shown or Refresh (keep, keptOn), so going back finds it there.
+// read marks an item read and sends the browser on to the article. Opened from a list (back), it stays on that list,
+// while it hides read articles, until another list is shown or Refresh (keep, keptOn), so going back finds it there.
+// The cookie that says so changes also on a list that shows them: a browser that keeps a page for Back (Edge) then
+// asks for it again, with the article read.
 // A request that isn't someone opening it (navigation), such as a link checker's HEAD or a browser's prefetch, only
 // learns where it leads: nothing is marked or kept.
 func (w *web) read(rw http.ResponseWriter, r *http.Request) {
@@ -653,11 +659,15 @@ func (w *web) read(rw http.ResponseWriter, r *http.Request) {
 		home(rw, r)
 		return
 	}
+	if err != nil && opened { // not marked, as on a full drive: it opens all the same
+		log.Print(err)
+		link, err = w.st.itemLink(id)
+	}
 	if err != nil {
 		w.fail(rw, err)
 		return
 	}
-	if opened && hideRead(r) && r.URL.Query().Has("back") {
+	if opened && r.URL.Query().Has("back") {
 		w.keep(rw, r, back(r), id)
 	}
 	http.Redirect(rw, r, link, http.StatusSeeOther)
@@ -718,7 +728,8 @@ func (w *web) refresh(rw http.ResponseWriter, r *http.Request) {
 type totals struct{ Feeds, Unread, Read, Failing, Quiet int }
 
 // settings is the Settings page: the way to Feeds (from two columns up, as on a phone there's none), with the
-// totals, View, Read articles, Images with the cache's size, and Appearance.
+// totals, View, Read articles, Unread for, Open articles, Images with the cache's size, Appearance, the Logo and
+// Security.
 func (w *web) settings(rw http.ResponseWriter, r *http.Request) {
 	p := page{Title: "Settings", Path: "/settings", HideRead: hideRead(r), SiteImages: siteImages(r), Cache: w.img.info(),
 		List: listView(r), NewTab: newTab(r), Settings: true, Here: r.URL.RequestURI(), Back: "/"}
@@ -971,8 +982,8 @@ func (w *web) keptOn(rw http.ResponseWriter, r *http.Request, path string) []int
 }
 
 // keep adds an article opened from list to the ones that list keeps on show (kept), or starts them anew for another
-// list. One opened again moves to the end; past keptMax the oldest goes. The cookie has no expiry: it lasts until
-// another list or Refresh lets it go, or the browser closes.
+// list; a list that shows read articles has no use for them. One opened again moves to the end; past keptMax the
+// oldest goes. The cookie has no expiry: it lasts until another list or Refresh lets it go, or the browser closes.
 func (w *web) keep(rw http.ResponseWriter, r *http.Request, list string, id int64) {
 	key := keptKey(list)
 	previous, ids := kept(r)
@@ -1154,8 +1165,9 @@ func (w *web) renderStatus(rw http.ResponseWriter, r *http.Request, name string,
 		return
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// no-store, not no-cache: it also keeps the page out of the back/forward cache, so Back shows the feeds as they
-	// are now, and an article you opened as read, rather than a snapshot from before.
+	// no-store, not no-cache: Back asks for the page again, rather than showing a snapshot from before. Edge keeps one
+	// for Back all the same, unless an HttpOnly cookie changed since: opening an article changes kept (read), so the
+	// list comes again with it read; from one list to another, Back can show the list as it was left.
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.WriteHeader(status)
 	rw.Write(buf.Bytes())

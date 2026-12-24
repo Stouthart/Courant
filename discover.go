@@ -1,18 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/net/html"
 )
 
 // choice is one of several feeds a page advertises.
@@ -24,12 +26,34 @@ type found struct {
 	Choices          []choice
 }
 
-var (
-	linkTag  = regexp.MustCompile(`(?is)<link\b[^>]*>`)
-	linkAttr = regexp.MustCompile(`(?is)\b(rel|type|href|title)\s*=\s*["']([^"']*)["']`)
-	metaTag  = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
-	metaAttr = regexp.MustCompile(`(?is)\b(property|name|content)\s*=\s*["']([^"']*)["']`)
-)
+// startTags calls each with the attributes of every start tag called name in a page, as a browser reads them: quoted
+// or not, their entities decoded, the first of a name counting, and none from a comment, a script or a style. Names
+// are in lower case. Where each says false, the rest of the page goes unread.
+func startTags(body []byte, name string, each func(attr map[string]string) bool) {
+	z := html.NewTokenizer(bytes.NewReader(body))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tag, more := z.TagName()
+			if string(tag) != name {
+				continue
+			}
+			a := map[string]string{}
+			for more {
+				var k, v []byte
+				k, v, more = z.TagAttr()
+				if _, ok := a[string(k)]; !ok {
+					a[string(k)] = string(v)
+				}
+			}
+			if !each(a) {
+				return
+			}
+		}
+	}
+}
 
 // One check of a feed reads at most maxPages article pages, in pageTime all told: Add feed and Check now wait for
 // their check, and the server ends an answer after a minute.
@@ -65,22 +89,17 @@ func (f *fetcher) pageImages(feedID int64, items []newItem) {
 // else its first usable twitter:image, which some sites offer instead. An empty one, or one that isn't http(s),
 // is passed over.
 func ogImage(body []byte, base *url.URL) string {
-	twitter := ""
-	for _, tag := range metaTag.FindAll(body, -1) {
-		a := map[string]string{}
-		for _, m := range metaAttr.FindAllSubmatch(tag, -1) {
-			a[strings.ToLower(string(m[1]))] = string(m[2])
-		}
+	var image, twitter string
+	startTags(body, "meta", func(a map[string]string) bool {
 		switch strings.ToLower(cmp.Or(a["property"], a["name"])) {
 		case "og:image":
-			if u := resolve(base, html.UnescapeString(a["content"])); u != "" {
-				return u
-			}
+			image = resolve(base, a["content"])
 		case "twitter:image", "twitter:image:src":
-			twitter = cmp.Or(twitter, resolve(base, html.UnescapeString(a["content"])))
+			twitter = cmp.Or(twitter, resolve(base, a["content"]))
 		}
-	}
-	return twitter
+		return image == ""
+	})
+	return cmp.Or(image, twitter)
 }
 
 // findFeed turns a pasted address into a feed: the address itself when it is one, else the feed its page
@@ -144,20 +163,22 @@ func named(f found) (found, error) {
 
 // explain turns a failed fetch into a sentence for the Add form.
 func explain(err error) error {
-	var dns *net.DNSError
-	var ne net.Error
-	var se *statusError
-	switch {
-	case errors.Is(err, errLocal):
+	if errors.Is(err, errLocal) {
 		return errors.New("That address is on your own network; Courant only reads feeds from the internet.")
-	case errors.As(err, &dns):
+	}
+	if dns, ok := errors.AsType[*net.DNSError](err); ok && dns.IsNotFound {
 		return errors.New("That address doesn't exist.")
-	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout():
+	}
+	if errors.Is(err, context.DeadlineExceeded) || timedOut(err) {
 		return errors.New("That site didn't answer in time.")
-	case errors.As(err, &se) && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden):
-		return fmt.Errorf("That site refuses feed readers (%v).", se)
-	case errors.As(err, &se) && se.code == http.StatusNotFound:
-		return errors.New("Nothing at that address (HTTP 404).")
+	}
+	if se, ok := errors.AsType[*statusError](err); ok {
+		switch se.code {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return fmt.Errorf("That site refuses feed readers (%v).", se)
+		case http.StatusNotFound:
+			return errors.New("Nothing at that address (HTTP 404).")
+		}
 	}
 	return fmt.Errorf("Couldn't load that address: %v.", err)
 }
@@ -202,21 +223,18 @@ func (f *fetcher) page(ctx context.Context, addr string, limit int64) ([]byte, *
 func feedLinks(body []byte, base *url.URL) []choice {
 	var all []choice
 	seen := map[string]bool{}
-	for _, tag := range linkTag.FindAll(body, -1) {
-		a := map[string]string{}
-		for _, m := range linkAttr.FindAllSubmatch(tag, -1) {
-			a[strings.ToLower(string(m[1]))] = string(m[2])
-		}
+	startTags(body, "link", func(a map[string]string) bool {
 		t := strings.ToLower(a["type"])
-		if !strings.Contains(strings.ToLower(a["rel"]), "alternate") ||
+		if !slices.Contains(strings.Fields(strings.ToLower(a["rel"])), "alternate") ||
 			!(strings.Contains(t, "rss") || strings.Contains(t, "atom") || strings.Contains(t, "feed+json")) {
-			continue
+			return true
 		}
-		if u := resolve(base, html.UnescapeString(a["href"])); u != "" && !seen[u] {
+		if u := resolve(base, a["href"]); u != "" && !seen[u] {
 			seen[u] = true
-			all = append(all, choice{URL: u, Title: clip(plain(a["title"]), maxName)})
+			all = append(all, choice{URL: u, Title: clip(strings.Join(strings.Fields(a["title"]), " "), maxName)})
 		}
-	}
+		return true
+	})
 	var posts []choice
 	for _, c := range all {
 		if !strings.Contains(strings.ToLower(c.URL+" "+c.Title), "comment") {

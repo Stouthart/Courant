@@ -16,6 +16,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,7 +139,7 @@ var notPublic = []netip.Prefix{
 // internetIPv6 are the internet's IPv6 addresses: NAT64's (64:ff9b::), which can carry a home address too, aren't.
 var internetIPv6 = netip.MustParsePrefix("2000::/3")
 
-// public: ip is an address on the internet: a global one, not private, not one of notPublic, as UPnP Deck checks a
+// public: ip is an address on the internet: a global one, not private, not one of notPublic, as SoDeck checks a
 // radio station's.
 func public(ip netip.Addr) bool {
 	ip = ip.Unmap()
@@ -215,6 +216,32 @@ const tooManyItems = 10 * maxItems
 
 var errTooManyItems = fmt.Errorf("more than %s articles", num(tooManyItems))
 
+var errTooHeavy = errors.New("more than Courant can read")
+
+// parseMemory and parseTime are the most that parsing one feed may take, as bounded checks them at each read: the
+// work on the 512 bytes before goes on, and the heap is all of Courant's, not the feed's alone. A real feed of almost
+// maxFeed takes 25 to 60 MB and well under a second on a Mac, where 90 kB made for it takes 1.7 GB, and 400 kB half a
+// minute: gofeed copies the namespaces in scope for each tag, and a long xml:base into each link.
+const (
+	parseMemory = 128 << 20
+	parseTime   = 10 * time.Second
+)
+
+// bounded hands gofeed a feed's body, 512 bytes at a time, until the heap has grown to most or its time is up.
+type bounded struct {
+	io.Reader
+	heap  []metrics.Sample
+	most  uint64
+	until time.Time
+}
+
+func (b *bounded) Read(p []byte) (int, error) {
+	if metrics.Read(b.heap); b.heap[0].Value.Uint64() > b.most || time.Now().After(b.until) {
+		return 0, errTooHeavy
+	}
+	return b.Reader.Read(p[:min(len(p), 512)])
+}
+
 // parsing lets one feed be parsed at a time: eight checks at once (workers) would take eight times the memory.
 var parsing = make(chan struct{}, 1)
 
@@ -225,7 +252,10 @@ func parseFeed(body []byte) (*gofeed.Feed, error) {
 	}
 	parsing <- struct{}{}
 	defer func() { <-parsing }()
-	return gofeed.NewParser().Parse(bytes.NewReader(body))
+	heap := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(heap)
+	return gofeed.NewParser().Parse(&bounded{bytes.NewReader(body), heap, heap[0].Value.Uint64() + parseMemory,
+		time.Now().Add(parseTime)})
 }
 
 // listed counts the items body lists, or more: each RSS item's and Atom entry's opening tag, or in JSON, which starts
@@ -269,11 +299,14 @@ func bare(err error) error {
 	return err
 }
 
-// moveUnreadWindow lets the counts go by the last unreadWindow, moved on at every pass, once a minute.
-func (f *fetcher) moveUnreadWindow(now time.Time) {
-	if err := f.st.moveUnreadWindow(now.Add(-unreadWindow).Unix()); err != nil {
+// moveUnreadWindow lets the counts go by the last unreadWindow, moved on at every pass, once a minute. false when that
+// can't be written.
+func (f *fetcher) moveUnreadWindow(now time.Time) bool {
+	err := f.st.moveUnreadWindow(now.Add(-unreadWindow).Unix())
+	if err != nil {
 		log.Print(err)
 	}
+	return err == nil
 }
 
 // run checks the due feeds once a minute until the context ends.
@@ -376,7 +409,9 @@ func (f *fetcher) passLocked(folder int64, mode checkMode) {
 		return
 	}
 	now := time.Now()
-	f.moveUnreadWindow(now)
+	if !f.moveUnreadWindow(now) {
+		return // as on a full drive: what the checks found would be lost, and every feed due asked again each minute
+	}
 	due, err := f.st.dueFeeds(now.Unix(), folder, mode == checkWorking, mode == checkFailing)
 	if err != nil {
 		log.Print(err)
@@ -557,10 +592,16 @@ func noAnswer(err error) bool {
 	if oe, ok := errors.AsType[*net.OpError](err); ok {
 		return oe.Op == "dial" || oe.Timeout()
 	}
-	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+	if timedOut(err) {
 		return true
 	}
 	return errors.Is(err, context.DeadlineExceeded)
+}
+
+// timedOut: a network error that says it ran out of time.
+func timedOut(err error) bool {
+	ne, ok := errors.AsType[net.Error](err)
+	return ok && ne.Timeout()
 }
 
 // recheckFailing makes the failing feeds due, once the pass before it is done, and checks them, as refresh does the
@@ -684,7 +725,7 @@ func (f *fetcher) update(ctx context.Context, fd *feed, now time.Time) (int, tim
 	n, ttl := 0, time.Duration(0)
 	if sum != fd.Hash { // a server without ETag or Last-Modified still sends the same bytes
 		parsed, err := parseFeed(body)
-		if errors.Is(err, errTooManyItems) {
+		if errors.Is(err, errTooManyItems) || errors.Is(err, errTooHeavy) {
 			return 0, hint, 0, err
 		} else if err != nil {
 			mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))

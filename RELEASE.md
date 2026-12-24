@@ -1,8 +1,27 @@
-<!-- 6.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 6.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 6.1 - December 2026
+
+- **Back to the page before:** beside the sidebar, a later page of a list has an arrow before its title, to the page before, as ‹ at its foot has; both land at that page's foot, where you went on, not at its top.
+- **Back shows what you opened:** going back from an article opened in the same tab shows it as read in every browser, also on a search and while read articles are shown, where a browser that keeps pages for Back showed the list as it was.
+- **A heavy feed is stopped:** parsing a feed stops at its next read once Courant's memory has grown 128 MB, or after 10 seconds, and the feed shows the reason, as a feed made to be heavy could take gigabytes with less than 100 KB, or hold up every other feed's check for minutes.
+- **A full drive:** an article opens also when it can't be marked read, and while nothing can be written the feeds aren't checked, where every due one was asked again each minute and its answer lost. An image the drive couldn't take is tried again after a minute rather than a day, and a start writes nothing to a database that has all it needs.
+- **Saved searches:** a saved search opened from Settings closes back to that Settings page, and its way back, and going from one to the other and again no longer makes the address longer each time, which was refused after about 40 turns; the bookmark with only words to leave out keeps the way back to the page the search was opened on.
+- **Add feed** says a site didn't answer, or couldn't be looked up, while the internet or its name server is down, where it said the address doesn't exist.
+- **Feeds and pictures as a browser finds them:** a site's feed link, for **Add feed**, and an article page's share image are read as a browser reads the page: with quotes or without, and never from a comment or a script. A site that leaves the quotes out has its feed found, one that keeps an old feed link in a comment no longer offers it, and a new article gets the picture its page shows.
+- **The sidebar shows where you are:** its chosen row scrolls into view where it would be below the fold or under Settings, as far as needed and no further.
+- **Keyboard:** ⌃⌥H goes home, to All, in place of ⌃⌥A, and ⌃⌥F to Favorites from every page. A key no longer shows a focus ring on the sidebar's Settings, Favorites or Courant on its way, and Settings lists the keys by where they go first, then what the page does. Going back with Shift+Tab brings what has the focus clear of the header and the search bar, where it could be behind them.
+- **Small fixes:** the folder tabs are 16px apart, where they were 20; a long folder name stays on one line in the folder box, cut off before its chevron, where it ran out of the box; Feeds fits a 320px screen in Safari; a saved search in the Saved menu lights up under the pointer, as its row in the sidebar does; a feed's name in Feeds takes a tap just above it too; and to a screen reader the sidebar's Folders and Saved are no headings above the page's own, and the setup page's hints belong to their fields.
+- **Signing in while others guess:** past 30 wrong passwords in 10 minutes from all addresses together, an address that signed in within the last 30 days still gets in, and the others share one try every 20 seconds, where every try was stopped for a while.
+- **No wait after a restart:** `-delay` waits only after a boot, the machine up under 5 minutes, so the clock can sync; a restart later on, as after an update, checks the feeds at once.
+- **Lighter images:** over HTTP/2, as browsers use it with HTTPS, an image, an icon or the logo goes out with a kept buffer too, rather than a new one of 32 KB each.
+- **Icons asked again, not sent again:** the manifest and the icons it names, which a browser keeps a day, come back whole only where a build changed them; the others are answered unchanged.
+- **Building:** Go 1.27.5 or newer, and the container image is built with tools pinned by their digest as well as their tag, so a tag moved to other contents can't change what goes in.
+- **Wording:** Settings says what each choice does more plainly, ending in "Applies to this browser only.", and its keys start with what they do, as "Open Settings; press again to go back". The Saved tab tells a screen reader it's the chosen one, Settings' back arrow names its key, and a folder that's gone "isn't there anymore".
 
 ## 6.0 - December 2026
 

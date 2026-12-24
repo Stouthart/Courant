@@ -370,8 +370,9 @@ func TestSaveFeedDuringCheck(t *testing.T) {
 	}
 }
 
-// TestAccessKeys checks the keyboard on every kind of page: each key on the link or button already there for it, the
-// sidebar's first and then the header's, both on the same addresses (one or the other shows); K and J on the folders
+// TestAccessKeys checks the keyboard on every kind of page: H (home, All) and F (Favorites) first, on links of their
+// own, then each key on the link or button already there for it, the sidebar's first and then the header's, both on
+// the same addresses (one or the other shows); K and J on the folders
 // either side of the current one, All first, Favorites before it, a feed's folder its own, none on a search; N and P
 // on the pager.
 func TestAccessKeys(t *testing.T) {
@@ -417,22 +418,22 @@ func TestAccessKeys(t *testing.T) {
 	}
 	news := get("/news")
 	older, src := at(news, `href="([^"]+)" accesskey="n"`), at(news, `class="src" href="([^"]+)"`) // a feed's page
-	// The sidebar's keys come first: its name, Favorites in the Saved card, Settings. Then the header's: the app's
-	// icon, Refresh, Search, View, the gear, J and K on links of their own, F on one for a phone; the Saved tab's menu
-	// has Favorites' F too.
-	side := "a>/ f>/favorites ,>/settings "
-	header := func(jk string) string { return "a>/ r> s>/search v> ,>/settings " + jk + "f>/favorites " }
+	// H and F come first, at the page's top; then the sidebar's Settings, beside its card. Then the header's: Refresh,
+	// Search, View, the gear, J and K on links of their own. Neither the app's icon and name nor Favorites' rows have
+	// a key of their own, which would show its focus ring.
+	side := "h>/ f>/favorites ,>/settings "
+	header := func(jk string) string { return "r> s>/search v> ,>/settings " + jk }
 	for path, want := range map[string]string{
-		"/":                         side + header("k>/music ") + "f>/favorites n>/",
-		"/music":                    side + header("j>/ k>/news ") + "f>/favorites",
-		"/news":                     side + header("j>/music k>/favorites ") + "f>/favorites n>/news",
-		older:                       side + header("j>/music k>/favorites ") + "f>/favorites p>/news",
-		src:                         side + header("j>/music k>/favorites ") + "f>/favorites n>" + src,
-		"/favorites":                side + strings.Replace(header("j>/news "), "r> ", "", 1) + "f>/favorites", // none there
-		"/search?q=t":               side + "a>/ r> s>/ v> ,>/settings f>/favorites f>/favorites n>/search",
-		"/settings":                 "a>/ f>/favorites ,>/ a>/ ,>/", // the sidebar\'s Settings and a phone\'s gear close it
-		"/feeds":                    side + "a>/ ,>/settings",       // the app's icon; without the sidebar Settings' key on a link
-		fmt.Sprintf("/feeds/%d", m): side + "a>/ ,>/settings",
+		"/":                         side + header("k>/music ") + "n>/",
+		"/music":                    side + header("j>/ k>/news"),
+		"/news":                     side + header("j>/music k>/favorites ") + "n>/news",
+		older:                       side + header("j>/music k>/favorites ") + "p>/news#pages",
+		src:                         side + header("j>/music k>/favorites ") + "n>" + src,
+		"/favorites":                side + strings.Replace(header("j>/news"), "r> ", "", 1), // none there
+		"/search?q=t":               side + "r> s>/ v> ,>/settings n>/search",
+		"/settings":                 "h>/ f>/favorites ,>/ ,>/", // the sidebar's Settings and a phone's gear close it
+		"/feeds":                    side + ",>/settings",       // without the sidebar Settings' key on a link
+		fmt.Sprintf("/feeds/%d", m): side + ",>/settings",
 	} {
 		if got := keys(get(path)); got != want {
 			t.Errorf("%s: keys %q, want %q", path, got, want)
@@ -495,11 +496,12 @@ func TestSidebar(t *testing.T) {
 	if !strings.Contains(get("/"), `<span class="title">All</span><span class="count">1 feed</span>`) {
 		t.Error("All counts the feeds of a folder left out of it")
 	}
-	// On Settings the sidebar's Settings is lit and goes back where Settings was opened from; a feed's page links its
-	// folder in the heading.
-	if !strings.Contains(get("/settings?back=%2Fnews"), `<a class="on" href="/news" accesskey=","`) ||
-		!strings.Contains(get("/settings"), `<a class="on" href="/" accesskey=","`) {
-		t.Error("Settings' own link isn't lit, or doesn't go back where Settings was opened from")
+	// On Settings the sidebar's Settings is lit and goes back where Settings was opened from, as its key (⌃⌥,) does,
+	// on a hidden link beside it, so the card shows no focus ring; a feed's page links its folder in the heading.
+	for back, to := range map[string]string{"?back=%2Fnews": "/news", "": "/"} {
+		if !strings.Contains(get("/settings"+back), `<a class="shortcut" href="`+to+`" accesskey="," tabindex="-1">Settings</a><a class="on" href="`+to+`" title=`) {
+			t.Error("Settings' own link isn't lit, or doesn't go back where Settings was opened from, or has the key")
+		}
 	}
 	if !strings.Contains(get(feed[1]), `<a class="parent wide" href="/news">News</a>`) {
 		t.Error("a feed's heading doesn't link its folder")
@@ -600,8 +602,8 @@ func TestSidebarFeeds(t *testing.T) {
 		"padding: 4.5px 16px 4.5px 48px;",
 		"  z-index: 1;\n  top: 0;",
 		`.pane .note:not(.section > .note), .section > .err[role="alert"] {`,
-		".side .sub .on .t { color: var(--green); }",
-		".side .sub a:hover .t {",
+		".sub .on .t { color: var(--green); }",
+		".sub a:hover .t {",
 		".node > a { padding-right:",
 		".fold:checked ~ .sub { display: block; position: relative; margin-top: -7px; padding-bottom: 8px; }",
 	} {
@@ -764,6 +766,61 @@ func TestStaticAddresses(t *testing.T) {
 	}
 	if cc := get("/static/icon-192.png").Header().Get("Cache-Control"); cc != "public, max-age=86400" {
 		t.Errorf("an icon without the hash: Cache-Control %q, want a day", cc)
+	}
+}
+
+// TestStaticNotModified checks that a static file asked for again with its own ETag gets a 304 with no body, gzipped
+// or not; that each file has its own, so a build that changes one file leaves the others a 304; that text is gzipped
+// on the way and a picture isn't; that another ETag gets the whole file; and that a missing file is a plain 404.
+func TestStaticNotModified(t *testing.T) {
+	st := newTestStore(t)
+	wb := newWeb(st, nil, &backups{st: st, dir: t.TempDir()})
+	h := wb.routes()
+	get := func(path, etag string, gz bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if etag != "" {
+			r.Header.Set("If-None-Match", etag)
+		}
+		if gz {
+			r.Header.Set("Accept-Encoding", "gzip")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	seen := map[string]string{}
+	for _, c := range []struct {
+		path, file string
+		text       bool
+	}{{"/static/manifest.json", "manifest.json", true}, {"/static/icon-192.png", "icon-192.png", false},
+		{"/static/style.css?v=" + wb.assetHash, "style.css", true}} {
+		for _, gz := range []bool{false, true} {
+			first := get(c.path, "", gz)
+			etag := first.Header().Get("ETag")
+			if first.Code != http.StatusOK || wb.etags[c.file] == "" || etag != `W/"`+wb.etags[c.file]+`"` {
+				t.Fatalf("%s (gzip %v): %d, ETag %q", c.path, gz, first.Code, etag)
+			}
+			if enc, want := first.Header().Get("Content-Encoding"), map[bool]string{true: "gzip"}[gz && c.text]; enc != want {
+				t.Errorf("%s (gzip %v): Content-Encoding %q, want %q", c.path, gz, enc, want)
+			}
+			if rec := get(c.path, etag, gz); rec.Code != http.StatusNotModified || rec.Body.Len() != 0 ||
+				rec.Header().Get("Content-Encoding") != "" {
+				t.Errorf("%s (gzip %v) asked again: %d, %d bytes, %q", c.path, gz, rec.Code, rec.Body.Len(), rec.Header().Get("Content-Encoding"))
+			}
+			if rec := get(c.path, `W/"`+wb.assetHash+`"`, gz); rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+				t.Errorf("%s (gzip %v) with another ETag: %d, %d bytes", c.path, gz, rec.Code, rec.Body.Len())
+			}
+		}
+		if other, ok := seen[wb.etags[c.file]]; ok {
+			t.Errorf("%s has the ETag of %s", c.file, other)
+		}
+		seen[wb.etags[c.file]] = c.file
+	}
+	if rec := get("/favicon.ico", "", false); rec.Header().Get("ETag") != `"`+wb.etags["favicon.png"]+`"` {
+		t.Errorf("/favicon.ico: ETag %q, want favicon.png's", rec.Header().Get("ETag"))
+	}
+	if rec := get("/static/nothing.css", `W/"`+wb.assetHash+`"`, false); rec.Code != http.StatusNotFound || rec.Header().Get("ETag") != "" {
+		t.Errorf("a missing file: %d, ETag %q", rec.Code, rec.Header().Get("ETag"))
 	}
 }
 
@@ -1161,13 +1218,15 @@ func TestKeptForHearts(t *testing.T) {
 	jar["kept"] = fmt.Sprintf("%s|x.%d", keptKey("/news"), id("News 3")) // not ours: as none, not half
 	hides("/news", "News 3")
 	delete(jar, "kept")
-	jar["read"] = "show" // showing read articles: plain links, and nothing kept
-	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`href="/read/%d"`, n0)) {
-		t.Error("showing read articles, a card's link names its page")
+	// Showing read articles, a card's link names its page all the same, and the kept cookie changes: a browser that
+	// keeps a page for Back (Edge) then asks for it again, with the article read.
+	jar["read"] = "show"
+	if page := do(http.MethodGet, "/news", nil).Body.String(); !strings.Contains(page, fmt.Sprintf(`href="/read/%d?back=%%2fnews"`, n0)) {
+		t.Error("showing read articles, a card's link doesn't name its page")
 	}
 	open("News 4", "/news")
-	if _, ok := jar["kept"]; ok {
-		t.Error("showing read articles, an opened one is kept")
+	if _, ok := jar["kept"]; !ok {
+		t.Error("showing read articles, opening one changes no cookie")
 	}
 }
 
@@ -1354,6 +1413,11 @@ func TestCloses(t *testing.T) {
 			t.Errorf("%s: no ✕ as %s, or chips", path, want)
 		}
 	}
+	// Beside the sidebar, Settings' arrow names the key as the ✕ does.
+	if b := header("/settings?back=%2Fnews"); !strings.Contains(b,
+		`<a class="icon desk" href="/news" title="Close Settings · ⌃⌥," aria-label="Close Settings">`) {
+		t.Error("Settings' arrow doesn't name its key")
+	}
 }
 
 // TestFavicon serves the tab's icon at /favicon.ico, where Safari looks for it, rather than sending it on to All.
@@ -1439,7 +1503,7 @@ func TestFavorites(t *testing.T) {
 	page := get("/favorites")
 	if !strings.Contains(page, ">Old<") || strings.Contains(page, ">New<") || !strings.Contains(page, "› Favorites</title>") ||
 		!strings.Contains(page, `<a class="favorites on" aria-current="page" href="/favorites"`) ||
-		!strings.Contains(page, `<button class="chip saved on" popovertarget="saved">`) ||
+		!strings.Contains(page, `<button class="chip saved on" aria-current="true" popovertarget="saved">`) ||
 		strings.Contains(page, `class="chip on"`) || !strings.Contains(page, `class="fav on"`) {
 		t.Error("the Favorites page doesn't list just the favorite, with its row and the Saved tab chosen and a filled heart")
 	}
@@ -1910,7 +1974,7 @@ func TestOpenArticles(t *testing.T) {
 			}
 		}
 	}
-	if page := get("/", "read=show"); !strings.Contains(page, `<a class="open" href="/read/2"`+blank+`>Two</a>`) {
+	if page := get("/", "read=show"); !strings.Contains(page, `<a class="open" href="/read/2?back=%2f"`+blank+`>Two</a>`) {
 		t.Error("New tab, read articles shown: the article's link doesn't open a new tab")
 	}
 	tab := `<button class="seg on" name="open" value="tab" aria-pressed="true">New tab</button>`
@@ -2092,5 +2156,61 @@ func TestRemoveFeedOpensItsFolder(t *testing.T) {
 		if got, want := rec.Header().Get("Location"), "/feeds?msg=removed&open="+c.want+"#"+c.want; got != want {
 			t.Errorf("feed %d removed: to %q, want %q", c.id, got, want)
 		}
+	}
+}
+
+// TestNewerArrow checks the header's arrow on a list: none on the first page, and on a later one the arrow before the
+// title, to the page before, the same address as the pager's Newer: at that page's pager, where Older was taken.
+func TestNewerArrow(t *testing.T) {
+	st := newTestStore(t)
+	n := mustFeed(t, st, mustFolder(t, st, "News"), "https://example.com/n")
+	var items []newItem
+	for k := range 2*pageSize + 5 {
+		items = append(items, newItem{GUID: fmt.Sprint(k), Title: "T", Link: fmt.Sprint("https://example.com/", k),
+			Published: int64(1000 + k)})
+	}
+	st.addItems(n, items)
+	h := newWeb(st, nil, &backups{st: st, dir: t.TempDir()}).routes()
+	get := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	arrow := regexp.MustCompile(`<a class="icon desk" href="([^"]*)" title="Newer · ⌃⌥P" aria-label="Newer">`)
+	newer := regexp.MustCompile(`<a class="icon" href="([^"]*)" accesskey="p"`)
+	older := regexp.MustCompile(`<a class="icon" href="([^"]*)" accesskey="n"`)
+	page := get("/news")
+	if !strings.Contains(page, `<nav class="pager" id="pages"`) {
+		t.Error("no pager to come back to")
+	}
+	if arrow.MatchString(page) {
+		t.Error("the first page has an arrow to a page before")
+	}
+	want := "/news"
+	for range 2 { // the second page, back to the first; the third, back to the second
+		next := html.UnescapeString(older.FindStringSubmatch(page)[1])
+		page = get(next)
+		a, p := arrow.FindStringSubmatch(page), newer.FindStringSubmatch(page)
+		if a == nil || p == nil || a[1] != p[1] || html.UnescapeString(a[1]) != want+"#pages" {
+			t.Fatalf("%s: arrow %v, pager %v, want %s", next, a, p, want)
+		}
+		want = next
+	}
+}
+
+// TestReadUnmarked checks that an article opens also when it can't be marked read, as on a full drive or one gone
+// read-only.
+func TestReadUnmarked(t *testing.T) {
+	s := newSavedSite(t)
+	if _, err := s.st.db.Exec(`PRAGMA query_only = 1`); err != nil { // every write fails, as on a full drive
+		t.Fatal(err)
+	}
+	rec := s.do(http.MethodGet, "/read/3", nil)
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "https://example.com/") {
+		t.Errorf("opening an article: %d to %q %s", rec.Code, rec.Header().Get("Location"), rec.Body)
 	}
 }

@@ -389,7 +389,7 @@ func (c *imageCache) download(image string, spool bool) (*fetched, error) {
 	}
 	f, err := os.CreateTemp(c.dir, ".*.tmp")
 	if err != nil {
-		return nil, err
+		return nil, &passing{err, imageAgain}
 	}
 	n, err := io.Copy(f, io.LimitReader(body, maxBody+1))
 	if err == nil && n > maxBody {

@@ -1804,3 +1804,50 @@ func TestMigrateSeen(t *testing.T) {
 		t.Errorf("after the upgrade: %+v, %v; want it read whole at its next check, not sooner", fd, err)
 	}
 }
+
+// TestStartWritesNothing checks that a start on a database that has all it needs changes nothing in it.
+func TestStartWritesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.db")
+	var before, after int
+	for _, v := range []*int{&before, &after} {
+		st, err := openStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.db.QueryRow(`PRAGMA schema_version`).Scan(v)
+		st.close()
+	}
+	if before != after {
+		t.Errorf("schema_version %d, then %d after another start", before, after)
+	}
+}
+
+// TestRewordKeepsImage checks that a reworded headline without an image keeps the one stored, as the share image its
+// page gave.
+func TestRewordKeepsImage(t *testing.T) {
+	st := newTestStore(t)
+	fid := mustFeed(t, st, sql.NullInt64{}, "https://example.com/feed")
+	item := newItem{GUID: "1", Title: "T", Link: "https://example.com/1", Image: "https://x/og.jpg", Published: 1000}
+	st.addItems(fid, []newItem{item})
+	item.Title, item.Image = "Reworded", ""
+	st.addItems(fid, []newItem{item})
+	if c, _ := st.articles(scope{}, math.MaxInt64, math.MaxInt64, 1); c[0].Title != "Reworded" || c[0].Image != "https://x/og.jpg" {
+		t.Errorf("%+v, want the new title and the old image", c[0])
+	}
+}
+
+// TestMovedToTakenAddress checks that a feed that moves for good to the address of another keeps its own, and that
+// its schedule is saved all the same: an error there would have it checked every minute.
+func TestMovedToTakenAddress(t *testing.T) {
+	st := newTestStore(t)
+	mustFeed(t, st, sql.NullInt64{}, "https://example.com/new")
+	id := mustFeed(t, st, sql.NullInt64{}, "https://example.com/old")
+	fd, _ := st.getFeed(id)
+	fd.URL = "https://example.com/new"
+	if url, err := st.saveFeed(fd, 12345); err != nil || url != "https://example.com/old" {
+		t.Errorf("moved to %q, %v; want its own address kept", url, err)
+	}
+	if fd, _ = st.getFeed(id); fd.NextCheck != 12345 {
+		t.Errorf("next check %d, want 12345", fd.NextCheck)
+	}
+}

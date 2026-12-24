@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -486,6 +488,9 @@ func TestOgImage(t *testing.T) {
 		`<meta property="og:image" content="data:bad"><meta property="og:image" content="/o.jpg">`:       "https://example.com/o.jpg",
 		`<meta name="twitter:image" content="data:bad"><meta name="twitter:image:src" content="/t.png">`: "https://example.com/t.png",
 		`<p>No head at all</p>`: "",
+		// As a browser reads them: quotes or none, and nothing from a comment or a script.
+		`<!-- <meta property="og:image" content="/old.jpg"> --><meta property=og:image content=/new.jpg>`: "https://example.com/new.jpg",
+		`<script>let s = '<meta property="og:image" content="/js.jpg">'</script>`:                         "",
 	} {
 		if got := ogImage([]byte(page), base); got != want {
 			t.Errorf("ogImage(%s) = %q, want %q", page, got, want)
@@ -499,6 +504,19 @@ func TestFeedLinksEscapedURL(t *testing.T) {
 	got := feedLinks([]byte(`<link rel="alternate" type="application/rss+xml" href="/feed?a=1&amp;b=2">`), base)
 	if len(got) != 1 || got[0].URL != "https://example.com/feed?a=1&b=2" {
 		t.Fatalf("feedLinks = %+v", got)
+	}
+}
+
+// TestFeedLinksAsABrowserReadsThem: a feed link counts as a browser reads the page: quotes or none, an entity in its
+// title decoded, nothing from a comment, and alternate as a word of rel, not a part of one.
+func TestFeedLinksAsABrowserReadsThem(t *testing.T) {
+	base, _ := url.Parse("https://example.com/news")
+	got := feedLinks([]byte(`<!-- <link rel="alternate" type="application/rss+xml" href="/commented-out"> -->
+<link title="News &gt; Notes" rel=alternate type=application/rss+xml href=/feed>
+<link rel="not-alternate" type="application/rss+xml" href="/unrelated">`), base)
+	want := choice{URL: "https://example.com/feed", Title: "News > Notes"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("feedLinks = %+v, want only %+v", got, want)
 	}
 }
 
@@ -1217,5 +1235,177 @@ func TestFindFeedRedirect(t *testing.T) {
 		if fnd, err := f.findFeed(t.Context(), server.URL+asked); err != nil || fnd.URL != server.URL+want {
 			t.Errorf("%s: %q, %v; want %s", asked, fnd.URL, err, want)
 		}
+	}
+}
+
+// TestExplainNoLookup checks that a lookup that failed, as while the internet or the router's DNS is down, isn't
+// told as a name that doesn't exist.
+func TestExplainNoLookup(t *testing.T) {
+	for _, c := range []struct {
+		err  *net.DNSError
+		want string
+	}{
+		{&net.DNSError{Err: "no such host", Name: "x.example", IsNotFound: true}, "doesn't exist"},
+		{&net.DNSError{Err: "server misbehaving", Name: "x.example", IsTemporary: true}, "lookup x.example: server misbehaving."},
+		{&net.DNSError{Err: "i/o timeout", Name: "x.example", IsTimeout: true, IsTemporary: true}, "didn't answer in time"},
+	} {
+		if got := explain(&net.OpError{Op: "dial", Err: c.err}).Error(); !strings.Contains(got, c.want) {
+			t.Errorf("%v: %q, want it to contain %q", c.err, got, c.want)
+		}
+	}
+}
+
+// TestPassUnwritable checks that while nothing can be written, as on a full drive, a pass asks the sites nothing: what
+// it found would be lost, and with no next check saved, every feed that's due would be asked again each minute.
+func TestPassUnwritable(t *testing.T) {
+	st := newTestStore(t)
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		io.WriteString(rw, `<rss version="2.0"><channel><title>F</title><item><title>A</title><link>https://example.com/a</link></item></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	mustFeed(t, st, mustFolder(t, st, "News"), server.URL)
+	if _, err := st.db.Exec(`PRAGMA query_only = 1`); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 { // three minutes
+		f.pass()
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the feed was asked %d times in three passes, none of its answers kept", n)
+	}
+	st.db.Exec(`PRAGMA query_only = 0`)
+	if f.pass(); asked.Load() != 1 {
+		t.Errorf("with room again: asked %d times, want 1", asked.Load())
+	}
+}
+
+// TestFailingBacksOff checks that each failure in a row doubles a feed's wait, up to maxBackoff.
+func TestFailingBacksOff(t *testing.T) {
+	st := newTestStore(t)
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	id := mustFeed(t, st, sql.NullInt64{}, server.URL)
+	for k, want := range []time.Duration{2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 16 * time.Hour, maxBackoff} {
+		fd, _ := st.getFeed(id)
+		now := time.Now().Unix()
+		f.check(fd, false)
+		fd, _ = st.getFeed(id)
+		if in := time.Duration(fd.NextCheck-now) * time.Second; in < want || in > min(want*11/10+2*time.Second, maxBackoff+2*time.Second) {
+			t.Errorf("failure %d: next check in %v, want %v and up to a tenth more", k+1, in, want)
+		}
+	}
+}
+
+// manyNames is a feed whose channel declares n namespaces, which gofeed copies for every tag inside it.
+func manyNames(n int, body string) string {
+	var b strings.Builder
+	b.WriteString(`<rss version="2.0"><channel`)
+	for i := range n {
+		fmt.Fprintf(&b, ` xmlns:p%d="u"`, i)
+	}
+	return b.String() + ">" + body + `</channel></rss>`
+}
+
+// TestFeedParseMemory checks that no feed within maxFeed takes more than 350 MB to parse, whatever it's made of. The
+// first two get past tooManyItems, which counts <item and <entry as written; the last two have few items or none.
+func TestFeedParseMemory(t *testing.T) {
+	fill := func(head, each, tail string) string {
+		return head + strings.Repeat(each, (maxFeed-len(head)-len(tail))/len(each)) + tail
+	}
+	for _, x := range []struct{ name, body string }{
+		{"capital", fill(`<rss version="2.0"><channel>`, `<Item/>`, `</channel></rss>`)},
+		{"prefix", fill(`<rss version="2.0" xmlns:r="http://purl.org/rss/1.0/"><channel>`, `<r:item/>`, `</channel></rss>`)},
+		{"namespaces", manyNames(2000, strings.Repeat("<b>", 8000)+strings.Repeat("</b>", 8000))},
+		{"base", `<rss version="2.0"><channel xml:base="http://e.example/` + strings.Repeat("a", 200000) + `/">` +
+			strings.Repeat("<item><link>a</link></item>", 3000) + `</channel></rss>`},
+	} {
+		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		before, peak := ms.HeapAlloc, uint64(0)
+		stop, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(2 * time.Millisecond):
+					var ms runtime.MemStats
+					runtime.ReadMemStats(&ms)
+					peak = max(peak, ms.HeapAlloc)
+				}
+			}
+		}()
+		_, err := parseFeed([]byte(x.body))
+		close(stop)
+		<-done
+		if peak > before+350<<20 {
+			t.Errorf("%s: %d kB took %d MB to parse (%v)", x.name, len(x.body)>>10, (peak-before)>>20, err)
+		}
+	}
+}
+
+// TestFeedParseTime checks that a feed that is slow to parse doesn't hold up the others for long: feeds are parsed one
+// at a time, and nothing ends one that goes on.
+func TestFeedParseTime(t *testing.T) {
+	st := newTestStore(t)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			io.WriteString(rw, manyNames(12000, strings.Repeat("<b/>", 48000))) // 400 kB of the 4 MB a feed may be
+			return
+		}
+		io.WriteString(rw, `<rss version="2.0"><channel><title>F</title></channel></rss>`)
+	}))
+	defer server.Close()
+	f := newFetcher(context.Background(), st)
+	f.tr.DialContext = (&net.Dialer{}).DialContext
+	defer f.tr.CloseIdleConnections()
+	folder := mustFolder(t, st, "News")
+	slow, good := mustFeed(t, st, folder, server.URL+"/slow"), mustFeed(t, st, folder, server.URL+"/good")
+	done := make(chan struct{})
+	go func() { f.checkNow(slow); close(done) }()
+	for len(parsing) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	start := time.Now()
+	f.checkNow(good)
+	if d := time.Since(start); d > 15*time.Second {
+		t.Errorf("the other feed's check waited %v", d.Round(time.Second))
+	}
+	<-done
+	fd, _ := st.getFeed(slow)
+	t.Logf("the slow feed: %q", fd.LastError)
+}
+
+// TestStartWait: Courant waits -delay before the first check only at a boot, or when it can't tell; a restart later
+// on, as after an update, checks at once.
+func TestStartWait(t *testing.T) {
+	up := func(d time.Duration, ok bool) func() (time.Duration, bool) {
+		return func() (time.Duration, bool) { return d, ok }
+	}
+	for _, c := range []struct {
+		up   time.Duration
+		ok   bool
+		want time.Duration
+	}{
+		{40 * time.Second, true, 30 * time.Second},
+		{4 * time.Minute, true, 30 * time.Second},
+		{5 * time.Minute, true, 0},
+		{3 * time.Hour, true, 0},
+		{0, false, 30 * time.Second},
+	} {
+		if got := startWait(30*time.Second, up(c.up, c.ok)); got != c.want {
+			t.Errorf("up %v (%v): waits %v, want %v", c.up, c.ok, got, c.want)
+		}
+	}
+	if d, ok := uptime(); ok && d <= 0 {
+		t.Errorf("uptime %v", d)
 	}
 }

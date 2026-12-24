@@ -62,8 +62,6 @@ a { color: inherit; text-decoration: none; }
 
 button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 
-form { margin: 0; }
-
 :focus-visible, .card:has(.open:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
 /* The page on a wide screen, built from one card (--tile) and one gap: the sidebar's content is a card wide, with a
@@ -160,7 +158,7 @@ form { margin: 0; }
 /* The folders' name, as high as the first row of cards, --gap below the header as drawn (its letters start 5px
    into their 20px line, so its margin is that much less), and over the folders' pictures: the card's hairline and
    the rows' 8px in (9px). */
-.side h2 {
+.side .lname {
   margin: calc(var(--gap) - 5px) 0 8px;
   padding-left: 9px;
   line-height: 20px;
@@ -171,14 +169,14 @@ form { margin: 0; }
 
 /* The next list's name (Saved) two gaps below the card before it, as drawn, as groups stand apart, as Deck's Sources:
    16px between blocks, 32 between groups. */
-.side .list + h2 { margin-top: calc(2 * var(--gap) - 5px); }
+.side .list + .lname { margin-top: calc(2 * var(--gap) - 5px); }
 
 /* The folders in one card, on the sidebar's ground with an edge, under hairlines, a row each: its glyph on a 28px
    square, its name, its unread count at the end. The open one has its name in the accent and its square on the
    accent's wash. */
 .list {
   display: grid;
-  overflow: hidden;
+  overflow: clip; /* not hidden, which scrolls: the chosen row brings the sidebar to it, not this */
   border: 1px solid var(--divider);
   border-radius: 12px;
 }
@@ -227,9 +225,9 @@ form { margin: 0; }
 /* A saved search's folder, at its row's end */
 .list .where { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.side .on .t, .menu .on .t { color: var(--accent-text); }
+.on .t { color: var(--accent-text); }
 
-.side .on .art, .menu .on .art { background: var(--chosen); color: var(--accent-text); }
+.on .art { background: var(--chosen); color: var(--accent-text); }
 
 /* A folder with feeds in it, in the sidebar: its row holds the folder's link and, at its end, the chevron that shows
    or hides its feeds. The chevron is a checkbox of its own, with nothing of a checkbox left but its state: it lies over
@@ -286,7 +284,7 @@ form { margin: 0; }
   color: var(--text2);
 }
 
-.side .sub .on .t { color: var(--green); }
+.sub .on .t { color: var(--green); }
 
 /* Settings at the sidebar's foot: a gap above and below its 48px picture; under its name the version, or the feeds
    failing in the warning color, which says it enough: its gear stays gray. */
@@ -416,11 +414,12 @@ h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; 
 
 .capsule .icon:not(.on) { background: none; }
 
-/* Settings' key (⌃⌥,) on Feeds and a feed's page without the sidebar, whose ✕ goes back, not to Settings: on a
-   link seen only when focused. It opens Settings as from any page, and again comes back here. Skip to content as
-   well, and the search bar's Search (.enter), first in its form for Enter, never seen: one not drawn at all (hidden)
-   would leave Enter to the next button, the bookmark, in Safari. */
-.shortcut:not(:focus), .skip:not(:focus), .enter {
+/* A key's link, never seen, not even as its key focuses it on the way: Settings' (⌃⌥,) in the sidebar, beside its
+   card, which would otherwise show its focus ring, and on Feeds and a feed's page without the sidebar, whose ✕ goes
+   back, not to Settings (it opens Settings as from any page, and again comes back here); the tabs' J and K, home's
+   H and Favorites' F. Skip to content is seen only while focused; the search bar's Search (.enter), first in its form for
+   Enter, never: one not drawn at all (hidden) would leave Enter to the next button, the bookmark, in Safari. */
+.shortcut, .skip:not(:focus), .enter {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -437,6 +436,10 @@ h1 .count { flex: none; color: var(--text2); font-size: 15px; font-weight: 400; 
 main { scroll-margin-top: calc(var(--head) + var(--chips)); }
 
 main:focus { outline: none; }
+
+/* What the keyboard goes back to in the page's content comes clear of the header and the row under it too, a gap below
+   them, not behind them (Chromium). */
+main :is(a, button, input, select, summary) { scroll-margin-top: calc(var(--head) + var(--chips) + var(--gap)); }
 
 /* Round icon buttons. */
 .icon {
@@ -477,10 +480,10 @@ h1 .parent, input[type="file"]::file-selector-button {
   h1 .parent:hover { color: var(--accent-text); } /* blue, as the icons */
   .pill.danger:hover { color: var(--warning); filter: brightness(1.15); }
   .brand:hover { filter: brightness(1.15); }
-  .link:hover, .row .name a:hover, .card .src:hover, .group > summary:hover .gname, .side a:hover .t {
+  .link:hover, .row .name a:hover, .card .src:hover, .group > summary:hover .gname, a:hover .t {
     color: var(--accent-text);
   }
-  .side a:hover .art { filter: brightness(.85); }
+  a:hover .art { filter: brightness(.85); }
   .card:hover .open, .card:hover .open:visited, .card.read:hover .open { color: var(--accent-text); } /* read too */
   /* A card's image dims a little; a read one's stays gray and faded, and dims as well */
   .card:hover img { filter: brightness(.85); }
@@ -516,7 +519,7 @@ h1 .parent, input[type="file"]::file-selector-button {
    phone as wide as the folder it shows; the words have the rest. Enter searches. */
 .find { --of: max(var(--n), 3); display: flex; gap: var(--gap); }
 
-.find input[type="search"] { flex: 1 1 0; min-width: 0; appearance: none; } /* over the fields' 100% */
+.words input { appearance: none; }
 
 .find .pick { flex: 0 0 calc((100% - (var(--of) - 1) * var(--gap)) / var(--of)); }
 
@@ -578,7 +581,7 @@ h1 .parent, input[type="file"]::file-selector-button {
   align-items: center;
   gap: 6px;
   height: 44px;
-  padding: 0 10px 4px;
+  padding: 0 8px 4px; /* 16px between names */
   border-radius: 10px; /* for its focus ring */
   font-size: 14px;
   white-space: nowrap;
@@ -600,7 +603,7 @@ body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
 
 /* The line at a tab's foot, as wide as what's above it: in the accent under the chosen one, and gray under one that's
    pointed at (with the hover rules). */
-.chip::after { content: ""; position: absolute; inset: auto 10px 0; height: 3px; border-radius: 3px; }
+.chip::after { content: ""; position: absolute; inset: auto 8px 0; height: 3px; border-radius: 3px; }
 
 .chip.on::after { background: var(--accent); }
 
@@ -609,11 +612,15 @@ body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
    ends allow (scroll-snap-align, sideways alone), by scroll-initial-target where the browser knows it (Chromium). */
 .chip.on { scroll-initial-target: nearest; scroll-snap-align: none center; }
 
+/* The sidebar as well, where its chosen row would be below the fold: as far as brings it over Settings, no further. */
+.list .on { scroll-initial-target: nearest; scroll-snap-align: end none; }
+
 /* Where it doesn't (Safari), the row snaps to the chosen tab as the page comes up, and the tab lets go a moment later,
    so the row scrolls freely from there. */
 @supports not (scroll-initial-target: nearest) {
   .chips { scroll-snap-type: x mandatory; }
-  .chip.on { animation: unsnap 1ms .3s forwards; }
+  .side { scroll-snap-type: y mandatory; }
+  .chip.on, .side .list .on { animation: unsnap 1ms .3s forwards; }
   @keyframes unsnap { to { scroll-snap-align: none; } }
 }
 
@@ -652,12 +659,12 @@ body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
 
 /* Favorites in green, as the hearts are, where another's are in the accent: chosen (its name, its square and wash) and
    under the pointer (its name); otherwise as any. */
-.side .favorites.on .t, .menu .favorites.on .t { color: var(--green); }
+.favorites.on .t { color: var(--green); }
 
-.side .favorites.on .art, .menu .favorites.on .art { background: var(--chosen-green); color: var(--green); }
+.favorites.on .art { background: var(--chosen-green); color: var(--green); }
 
 @media (hover: hover) {
-  .side .favorites:hover .t, .menu .favorites:hover .t, .side .sub a:hover .t { color: var(--green); }
+  .favorites:hover .t, .sub a:hover .t { color: var(--green); }
 }
 
 /* Cards: as many whole ones as fit beside the sidebar, six at most, each a card's width (--tile), centered; without
@@ -692,7 +699,6 @@ body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
 
 .card img {
   grid-row: 1;
-  display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
@@ -732,7 +738,7 @@ body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
    pointer it shows while the card is hovered, and stays on a favorite; on a touch screen a favorite shows it, as a
    sign only (a tap goes on to the article), other cards don't, and a swipe brings the heart to tap (.swipe, below).
    Favorites itself (.favs) shows no such sign: every card there is one. It's green, Courant's own color, for what you
-   keep, also under the pointer, as the click would make it; Favorites' tab and row are green as well (above).
+   keep, also under the pointer, as the click would make it; its row in the Saved card and menu is green as well (above).
    Before the heart, left of it, an envelope (.mail): a new email with the article's title and link. The two show
    together, under the pointer or while either has the keyboard's focus, and the envelope turns to the accent, as a
    link; on a card with a picture both show over the picture instead (below); on a touch screen the envelope comes with
@@ -951,6 +957,7 @@ body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
   margin: 0 auto;
   padding: var(--gap) var(--r) 0 var(--pl);
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long address or Safari's file chooser gives way, not the card */
   gap: 8px;
 }
 
@@ -973,6 +980,12 @@ body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
 .row .name { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-weight: 500; }
 
 .row .name a { min-width: 0; overflow-wrap: anywhere; }
+
+/* A feed's name is easier to tap than its line alone: the row's 9px above it count too, not below, where its status
+   line is. */
+.row .name a { position: relative; }
+
+.row .name a::after { content: ""; position: absolute; inset: -9px 0 0; }
 
 .row .name .meta { font-weight: 400; }
 
@@ -1022,7 +1035,6 @@ body:has(#saved:popover-open) .chip.saved .chev { rotate: 180deg; }
   font-size: 14px;
 }
 
-
 /* A segment the keyboard is on: its ring over the pill beside it. How a pill moves to a new choice is Settings' own
    (settings.css). */
 .seg:focus-visible { z-index: 1; }
@@ -1055,7 +1067,7 @@ input[type="text"], input[type="search"], input[type="password"], select {
 /* A dropdown (.pick): the browser's own drawing off, as Safari's puts its double arrow and 5px corners on the box, and
    the Saved tab's chevron at its end instead, where the words' box has its bookmark: 20px, gray, centered in the last
    44px, which a click goes through to the box. The list it opens stays the system's own. */
-.pick { position: relative; display: block; min-width: 0; }
+.pick { position: relative; min-width: 0; }
 
 .pick select { appearance: none; padding-right: 44px; }
 
@@ -1077,7 +1089,9 @@ input[type="text"], input[type="search"], input[type="password"], select {
 @supports (appearance: base-select) {
   .pick select, .pick select::picker(select) { appearance: base-select; }
 
-  .pick select { align-items: center; } /* its name in the middle, as the system's box has it */
+  /* Its name in the middle, as the system's box has it, on one line and cut off before the chevron: a long one would
+     wrap out of the box (Chromium; Safari ends it in …). */
+  .pick select { align-items: center; white-space: nowrap; overflow: clip; overflow-clip-margin: content-box; }
 
   .pick select::picker-icon { display: none; }
 
@@ -1145,7 +1159,7 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 
 .field { display: grid; gap: 6px; }
 
-.field > span { color: var(--text2); font-size: 13px; }
+.field > :is(span, label) { color: var(--text2); font-size: 13px; }
 
 .check { display: flex; align-items: center; gap: 10px; }
 
@@ -1153,14 +1167,11 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var
 
 .inline.grow { flex: 1; flex-wrap: nowrap; min-width: 14rem; }
 
-.push { margin-left: auto; } /* to the right of its row: OPML's file and Import, with Export on the left */
+.push { max-width: 100%; margin-left: auto; } /* right in its row: OPML's file and Import, Export on the left */
 
 .below { margin-top: var(--gap); } /* a block below a row of forms: the logo's Show and Hide */
 
 .choices { margin-bottom: 12px; }
-
-/* A discovered feed without a title shows its address: even a long one stays inside the Add card. */
-#add { min-width: 0; }
 
 .choices form { max-width: 100%; }
 
